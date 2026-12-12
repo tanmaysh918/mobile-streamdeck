@@ -4,10 +4,26 @@ from __future__ import annotations
 
 import importlib
 import pkgutil
+import sys
 from typing import Type
 
 from ..config import ActionSpec
 from .base import ActionContext, ActionHandler, ActionOutcome
+
+BUILTIN_ACTION_MODULES = (
+    "folder",
+    "hotkey",
+    "live_info",
+    "macro",
+    "media",
+    "open_target",
+    "page_switch",
+    "run_script",
+    "switch_app",
+    "system",
+    "toggle",
+    "type_text",
+)
 
 
 class ActionRegistry:
@@ -46,12 +62,18 @@ class ActionRegistry:
         """Import all sibling modules in mobile_deck.actions to trigger @register_action."""
         pkg = importlib.import_module(package_name)
         pkg_path = getattr(pkg, "__path__", None)
-        if not pkg_path:
-            return
-        for module_info in pkgutil.iter_modules(pkg_path):
-            if module_info.name in {"base", "registry", "__init__"} or module_info.name.startswith("_"):
-                continue
-            importlib.import_module(f"{package_name}.{module_info.name}")
+        discovered_names: set[str] = set()
+        if pkg_path:
+            for module_info in pkgutil.iter_modules(pkg_path):
+                if module_info.name in {"base", "registry", "__init__"} or module_info.name.startswith("_"):
+                    continue
+                discovered_names.add(module_info.name)
+                importlib.import_module(f"{package_name}.{module_info.name}")
+
+        # Inside frozen bundles (e.g. PyInstaller PYZ), pkgutil.iter_modules can return empty.
+        if package_name == "mobile_deck.actions" and (getattr(sys, "frozen", False) or not discovered_names):
+            for mod_name in BUILTIN_ACTION_MODULES:
+                importlib.import_module(f"{package_name}.{mod_name}")
 
 
 default_registry = ActionRegistry()

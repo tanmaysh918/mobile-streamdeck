@@ -39,6 +39,7 @@ def patch_macos_info_plist(app_path: Path) -> None:
     info["CFBundleName"] = "Mobile Stream Deck"
     info["CFBundleIdentifier"] = "com.mobiledeck.companion"
     info["NSHighResolutionCapable"] = True
+    info["LSUIElement"] = True
     info["NSAppleEventsUsageDescription"] = (
         "Mobile Stream Deck uses Apple Events to restore minimized apps, control media, and manage browser tabs."
     )
@@ -121,7 +122,7 @@ def main() -> None:
 
     companion_root = Path(__file__).resolve().parents[1]
     pkg_root = companion_root / "mobile_deck"
-    entry_script = pkg_root / "__main__.py"
+    entry_script = companion_root / "scripts" / "pyinstaller_entry.py"
     dist_dir = companion_root / "dist"
     icons = build_all_icons(companion_root / "assets")
 
@@ -133,6 +134,8 @@ def main() -> None:
         "PyInstaller",
         "--noconfirm",
         "--clean",
+        "--paths",
+        str(companion_root),
         "--name",
         app_name,
         "--distpath",
@@ -172,7 +175,13 @@ def main() -> None:
     if sys.platform == "darwin":
         hidden.extend(["AppKit", "Foundation", "objc", "ApplicationServices", "Quartz"])
     elif sys.platform == "win32":
-        hidden.extend(["webview", "win32gui", "win32con", "win32process", "pycaw", "comtypes"])
+        hidden.extend(
+            ["webview", "win32gui", "win32con", "win32process", "win32api", "pycaw", "comtypes"]
+        )
+        cmd.extend(["--collect-all", "webview"])
+
+    for pkg in ("mobile_deck", "pynput", "pystray"):
+        cmd.extend(["--collect-submodules", pkg])
 
     for mod in hidden:
         cmd.extend(["--hidden-import", mod])

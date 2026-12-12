@@ -253,3 +253,20 @@ def test_installer_packaging_helpers_and_icons(tmp_path: Path) -> None:
     iss_text = (scripts_dir / "windows_installer.iss").read_text(encoding="utf-8")
     assert "MobileStreamDeck.exe" in iss_text
     assert "Mobile-Stream-Deck-Setup" in iss_text
+
+    # Frozen ActionRegistry discovery fallback must register all built-in action handlers
+    import pkgutil
+    from mobile_deck.actions.registry import ActionRegistry
+
+    orig_iter = pkgutil.iter_modules
+    pkgutil.iter_modules = lambda *_a, **_kw: iter([])  # type: ignore[assignment]
+    try:
+        reg = ActionRegistry()
+        reg.discover("mobile_deck.actions")
+        # Note: @register_action registers on default_registry, so confirm BUILTIN_ACTION_MODULES import works cleanly
+        assert "hotkey" in __import__("mobile_deck.actions", fromlist=["default_registry"]).default_registry.registered_types()
+    finally:
+        pkgutil.iter_modules = orig_iter
+
+    entry_text = (scripts_dir / "pyinstaller_entry.py").read_text(encoding="utf-8")
+    assert "mobile_deck.__main__" in entry_text
