@@ -152,4 +152,7 @@ def sanitize_config_for_client(config_dict: dict[str, Any]) -> dict[str, Any]:
     security.pop("pairingToken", None)
     security.pop("allowedScripts", None)
     sanitized["security"] = security
+    server = dict(sanitized.get("server", {}))
+    server.pop("relaySecret", None)
+    sanitized["server"] = server
     return sanitized

@@ -3,7 +3,7 @@ import * as Haptics from 'expo-haptics';
 import { useKeepAwake } from 'expo-keep-awake';
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { ButtonConfig } from '../../../shared/protocol';
 import { DeckGrid } from '../components/DeckGrid';
@@ -23,6 +23,9 @@ const STATUS_DOT: Record<ConnectionStatus, string> = {
 
 export function DeckScreen() {
   useKeepAwake();
+  const insets = useSafeAreaInsets();
+  const sidebarLeft = Math.max(12, insets.left + 8);
+  const sidebarTop = Math.max(10, insets.top + 8);
 
   const pairing = useDeckStore((s) => s.pairing);
   const status = useDeckStore((s) => s.status);
@@ -144,20 +147,23 @@ export function DeckScreen() {
       <View style={styles.ambientTop} pointerEvents="none" />
       <View style={styles.ambientBottom} pointerEvents="none" />
 
-      {/* Left-center edge arrow handle to open Sidebar */}
-      <View style={styles.leftEdgeDock} pointerEvents="box-none">
+      {/* Top-left safe-area Sidebar handle (clear of landscape camera notch) */}
+      <View
+        style={[styles.leftEdgeDock, { top: sidebarTop, left: sidebarLeft }]}
+        pointerEvents="box-none"
+      >
         <Pressable
           accessibilityLabel="Open Sidebar"
           style={styles.sidebarArrowTab}
           onPress={() => setSidebarOpen(true)}
         >
           <View style={[styles.dot, { backgroundColor: STATUS_DOT[status] }]} />
-          <MaterialIcons name="chevron-right" size={20} color={theme.colors.text} />
+          <MaterialIcons name="chevron-right" size={18} color={theme.colors.text} />
         </Pressable>
       </View>
 
       {folderTitle ? (
-        <View style={styles.floatingControls}>
+        <View style={[styles.floatingControls, { top: sidebarTop, left: sidebarLeft + 48 }]}>
           <Pressable style={styles.folderBackPill} onPress={popFolder}>
             <MaterialIcons name="arrow-back" size={14} color="#FFFFFF" />
             <Text style={styles.folderBackText} numberOfLines={1}>
@@ -260,25 +266,20 @@ const styles = StyleSheet.create({
   },
   leftEdgeDock: {
     position: 'absolute',
-    left: 0,
-    top: 0,
-    bottom: 0,
+    left: 12,
+    top: 10,
     zIndex: 20,
-    justifyContent: 'center',
   },
   sidebarArrowTab: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
-    paddingLeft: 6,
-    paddingRight: 5,
-    paddingVertical: 14,
-    borderTopRightRadius: 16,
-    borderBottomRightRadius: 16,
-    backgroundColor: 'rgba(20, 24, 33, 0.78)',
+    gap: 3,
+    paddingHorizontal: 9,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: 'rgba(20, 24, 33, 0.82)',
     borderWidth: 1,
-    borderLeftWidth: 0,
-    borderColor: 'rgba(255, 255, 255, 0.14)',
+    borderColor: 'rgba(255, 255, 255, 0.16)',
   },
   floatingControls: {
     position: 'absolute',

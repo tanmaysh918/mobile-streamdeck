@@ -1,0 +1,12 @@
+name = "mobile-deck-relay"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+[durable_objects]
+bindings = [
+  { name = "DECK_ROOMS", class_name = "DeckRoom" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["DeckRoom"]

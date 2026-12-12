@@ -248,3 +248,152 @@ def test_ws_running_apps_sync_and_open_state(tmp_path: Path) -> None:
         pushed = ws.receive_json()
         assert pushed["type"] == "state_update" and pushed["buttonId"] == "btn-app-chrome"
         assert pushed["state"]["running"] is False
+
+
+def test_windows_list_apps_merges_installed_and_running(monkeypatch, tmp_path: Path) -> None:
+    """WindowsAdapter.list_apps returns installed shortcuts/StartApps plus running flags."""
+    import json as _json
+    import subprocess as _sp
+    from types import SimpleNamespace
+    from mobile_deck.platform import windows as win_mod
+
+    monkeypatch.setattr(win_mod, "_INSTALLED_APPS_CACHE", {"ts": 0.0, "items": []})
+    monkeypatch.setenv("ProgramData", str(tmp_path / "ProgramData"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "AppData"))
+
+    apps_dir = tmp_path / "Apps"
+    apps_dir.mkdir(parents=True)
+    chrome_exe = apps_dir / "chrome.exe"
+    spotify_exe = apps_dir / "Spotify.exe"
+    chrome_exe.write_bytes(b"MZ")
+    spotify_exe.write_bytes(b"MZ")
+
+    start_dir = tmp_path / "ProgramData" / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+    start_dir.mkdir(parents=True)
+    (start_dir / "Google Chrome.lnk").write_bytes(b"lnk")
+    (start_dir / "Spotify.lnk").write_bytes(b"lnk")
+
+    def fake_resolve(lnk: Path):
+        if "Chrome" in lnk.name:
+            return (str(chrome_exe), f"{chrome_exe},0")
+        return (str(spotify_exe), f"{spotify_exe},0")
+
+    monkeypatch.setattr(win_mod, "resolve_windows_shortcut", fake_resolve)
+    monkeypatch.setattr(
+        _sp,
+        "run",
+        lambda *a, **kw: SimpleNamespace(
+            returncode=0,
+            stdout=_json.dumps([{"Name": "Calculator", "AppID": "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"}]),
+            stderr="",
+        ),
+    )
+
+    adapter = win_mod.WindowsAdapter()
+    monkeypatch.setattr(
+        adapter,
+        "_running_gui_windows",
+        lambda: {
+            str(chrome_exe).lower(): {
+                "appId": str(chrome_exe),
+                "name": "Google Chrome",
+                "running": True,
+            }
+        },
+    )
+
+    apps = adapter.list_apps()
+    by_id = {str(item["appId"]).lower(): item for item in apps}
+
+    assert str(chrome_exe).lower() in by_id
+    assert by_id[str(chrome_exe).lower()]["running"] is True
+    assert str(spotify_exe).lower() in by_id
+    assert by_id[str(spotify_exe).lower()]["running"] is False
+    assert "microsoft.windowscalculator_8wekyb3d8bbwe!app" in by_id
+    assert by_id["microsoft.windowscalculator_8wekyb3d8bbwe!app"]["running"] is False
+
+    running_ids = adapter.get_running_app_ids()
+    assert running_ids is not None
+    assert str(chrome_exe).lower() in running_ids
+    assert "chrome" in running_ids
+    assert str(spotify_exe).lower() not in running_ids
+
+
+def test_windows_extract_icon_from_lnk_ico_and_cache(monkeypatch, tmp_path: Path) -> None:
+    """Windows icon extraction resolves .lnk -> .ico/.png, returns PNG data URI, and caches it."""
+    from PIL import Image
+    from mobile_deck import icons as icons_mod
+    from mobile_deck.platform import windows as win_mod
+
+    monkeypatch.setattr(icons_mod.sys, "platform", "win32")
+    cache_dir = tmp_path / "cache"
+    icons_mod._MEMORY_ICON_CACHE.clear()
+
+    ico_file = tmp_path / "demo.ico"
+    img = Image.new("RGBA", (64, 64), (34, 197, 94, 255))
+    img.save(ico_file, format="ICO", sizes=[(64, 64)])
+
+    lnk_file = tmp_path / "DemoApp.lnk"
+    lnk_file.write_bytes(b"lnk")
+
+    monkeypatch.setattr(
+        win_mod,
+        "resolve_windows_shortcut",
+        lambda p: (r"C:\Apps\Demo\demo.exe", f"{ico_file},0"),
+    )
+
+    uri = icons_mod.get_app_icon_data_uri(str(lnk_file), "DemoApp", cache_dir=cache_dir)
+    assert uri is not None
+    assert uri.startswith("data:image/png;base64,")
+    assert f"{cache_dir}:{str(lnk_file).lower()}" in icons_mod._MEMORY_ICON_CACHE
+
+    # Cached URI returned cleanly without re-extracting
+    monkeypatch.setattr(win_mod, "resolve_windows_shortcut", lambda p: (None, None))
+    cached = icons_mod.get_app_icon_data_uri(str(lnk_file), "DemoApp", cache_dir=cache_dir)
+    assert cached == uri
+
+
+def test_windows_extract_uwp_icon_from_manifest(monkeypatch, tmp_path: Path) -> None:
+    """UWP AppID icon extraction reads AppxManifest.xml and selects highest-res scale asset."""
+    import subprocess as _sp
+    from types import SimpleNamespace
+    from PIL import Image
+    from mobile_deck import icons as icons_mod
+
+    monkeypatch.setattr(icons_mod.sys, "platform", "win32")
+    cache_dir = tmp_path / "cache"
+    icons_mod._MEMORY_ICON_CACHE.clear()
+
+    uwp_dir = tmp_path / "WindowsApps" / "CalcPkg"
+    assets_dir = uwp_dir / "Assets"
+    assets_dir.mkdir(parents=True)
+
+    (uwp_dir / "AppxManifest.xml").write_text(
+        """<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10">
+  <Applications>
+    <Application Id="App">
+      <uap:VisualElements DisplayName="Calculator"
+        Square150x150Logo="Assets\\CalcLogo.png" />
+    </Application>
+  </Applications>
+</Package>""",
+        encoding="utf-8",
+    )
+    Image.new("RGBA", (64, 64), (59, 130, 246, 255)).save(assets_dir / "CalcLogo.scale-100.png")
+    Image.new("RGBA", (128, 128), (59, 130, 246, 255)).save(assets_dir / "CalcLogo.scale-200.png")
+
+    monkeypatch.setattr(
+        _sp,
+        "run",
+        lambda *a, **kw: SimpleNamespace(returncode=0, stdout=str(uwp_dir) + "\n", stderr=""),
+    )
+
+    uri = icons_mod.get_app_icon_data_uri(
+        "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
+        "Calculator",
+        cache_dir=cache_dir,
+    )
+    assert uri is not None
+    assert uri.startswith("data:image/png;base64,")

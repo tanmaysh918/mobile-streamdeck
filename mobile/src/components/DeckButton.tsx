@@ -72,6 +72,18 @@ function resolveMaterialIcon(raw: string): MaterialIconName {
   return 'touch-app';
 }
 
+function formatDurationClock(totalSeconds: number): string {
+  const sec = Math.max(0, Math.floor(totalSeconds));
+  const hrs = Math.floor(sec / 3600);
+  const mins = Math.floor((sec % 3600) / 60);
+  const secs = sec % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (hrs > 0) {
+    return `${hrs}:${pad(mins)}:${pad(secs)}`;
+  }
+  return `${pad(mins)}:${pad(secs)}`;
+}
+
 function liveMetricColor(metric: string): string {
   if (metric === 'cpu' || metric === 'system_vitals' || metric === 'battery') return theme.colors.success;
   if (metric === 'ram' || metric === 'counter') return theme.colors.warning;
@@ -102,6 +114,20 @@ export function DeckButton({
   const scaleAnim = useRef(new Animated.Value(1)).current;
   const shakeAnim = useRef(new Animated.Value(0)).current;
   const [imageFailed, setImageFailed] = useState(false);
+  const timerMetric =
+    button?.action.type === 'live_info' ? String(button.action.params.metric ?? '') : '';
+  const isTimerRunning =
+    (timerMetric === 'stopwatch' || timerMetric === 'pomodoro') && Boolean(buttonState?.running);
+  const [tickNow, setTickNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!isTimerRunning) return;
+    setTickNow(Date.now());
+    const id = setInterval(() => {
+      setTickNow(Date.now());
+    }, 250);
+    return () => clearInterval(id);
+  }, [isTimerRunning, buttonState?._receivedAt]);
 
   const serverSliderLevel =
     typeof buttonState?.level === 'number'
@@ -428,11 +454,22 @@ export function DeckButton({
 
     // 4. Interactive Pomodoro Focus Timer
     if (metric === 'pomodoro') {
-      const timeStr = liveValue ?? '25:00';
-      const statusTxt = String(buttonState?.label ?? 'READY');
       const running = Boolean(buttonState?.running);
-      const pct = Math.min(100, Math.max(0, Number(buttonState?.progressPct ?? 0)));
       const done = Boolean(buttonState?.done);
+      const totalSec = Math.max(1, Number(buttonState?.totalSeconds ?? 1500));
+      const baseRem = Number(
+        buttonState?.exactSeconds ?? buttonState?.remainingSeconds ?? totalSec
+      );
+      const anchorTs = Number(buttonState?._receivedAt ?? tickNow);
+      const liveRem = running
+        ? Math.max(0, baseRem - Math.max(0, tickNow - anchorTs) / 1000)
+        : baseRem;
+      const displayRem = Math.ceil(liveRem);
+      const timeStr = running ? formatDurationClock(displayRem) : liveValue ?? '25:00';
+      const statusTxt = String(buttonState?.label ?? 'READY');
+      const pct = running
+        ? Math.min(100, Math.max(0, Math.round(((totalSec - liveRem) / totalSec) * 100)))
+        : Math.min(100, Math.max(0, Number(buttonState?.progressPct ?? 0)));
       const accent = done ? '#30D158' : '#FF9F0A';
       return (
         <View style={styles.wCardWrap}>
@@ -454,9 +491,16 @@ export function DeckButton({
 
     // 5. Interactive Stopwatch
     if (metric === 'stopwatch') {
-      const timeStr = liveValue ?? '00:00';
-      const statusTxt = String(buttonState?.label ?? 'READY');
       const running = Boolean(buttonState?.running);
+      const baseElapsed = Number(
+        buttonState?.exactSeconds ?? buttonState?.elapsedSeconds ?? 0
+      );
+      const anchorTs = Number(buttonState?._receivedAt ?? tickNow);
+      const liveElapsed = running
+        ? Math.max(0, baseElapsed + Math.max(0, tickNow - anchorTs) / 1000)
+        : baseElapsed;
+      const timeStr = running ? formatDurationClock(liveElapsed) : liveValue ?? '00:00';
+      const statusTxt = String(buttonState?.label ?? 'READY');
       return (
         <View style={styles.wCardWrap}>
           <View style={[styles.wCornerGlow, { backgroundColor: 'rgba(50, 173, 230, 0.2)' }]} pointerEvents="none" />

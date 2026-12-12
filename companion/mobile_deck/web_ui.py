@@ -520,6 +520,22 @@ WEB_CONFIG_HTML = r"""<!DOCTYPE html>
     </div>
 
     <div class="settings-sec">
+      <span class="sec-title">Cloudflare Workers Relay (Remote Access)</span>
+      <p style="margin:0 0 8px; font-size:12px; color:var(--muted);">Deploy <span class="mono">/relay</span> to Cloudflare Workers so your phone can connect from anywhere over 5G or another Wi-Fi.</p>
+      <div style="display:flex; gap:8px; align-items:center; margin-bottom:8px;">
+        <input id="relayUrlInput" class="clean-input mono" style="flex:1;" placeholder="https://mobile-deck-relay.your-name.workers.dev" />
+        <button id="relayToggleBtn" onclick="saveRelaySettings(true)">Enable & Connect</button>
+      </div>
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+        <span id="relayStatusLine" style="font-size:12px; color:var(--muted);">Relay: Disabled</span>
+        <div style="display:flex; gap:6px;">
+          <button onclick="saveRelaySettings(false)">Disable</button>
+          <button onclick="refreshRelayStatus()">Refresh</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="settings-sec">
       <span class="sec-title">Paired Phones</span>
       <div id="devicesList"></div>
     </div>
@@ -538,8 +554,25 @@ WEB_CONFIG_HTML = r"""<!DOCTYPE html>
     <div style="width:100%; background:var(--raised); border:1px solid var(--line); border-radius:12px; padding:10px 12px; text-align:left; font-size:12px;">
       <div style="color:var(--dim); font-size:10px; font-weight:700; text-transform:uppercase; margin-bottom:2px;">WebSocket Address</div>
       <div id="qrWsUrl" class="mono" style="color:var(--fg); word-break:break-all; margin-bottom:8px;"></div>
+      <div id="qrRelayWrap" style="display:none; margin-bottom:8px;">
+        <div style="color:var(--dim); font-size:10px; font-weight:700; text-transform:uppercase; margin-bottom:2px;">Cloudflare Relay Address</div>
+        <div id="qrRelayUrl" class="mono" style="color:var(--live); word-break:break-all;"></div>
+      </div>
       <div style="color:var(--dim); font-size:10px; font-weight:700; text-transform:uppercase; margin-bottom:2px;">Pairing Token</div>
       <div id="qrToken" class="mono" style="color:var(--accent); word-break:break-all;"></div>
+    </div>
+  </div>
+</div>
+
+<!-- In-App Input / Confirm / Notice Dialog (avoids native WebView prompt/alert crashes) -->
+<div id="dialogBackdrop" class="modal-backdrop" onclick="if(event.target===this) closeStudioDialog(null)">
+  <div class="modal-card" style="max-width:380px; gap:12px;">
+    <h2 id="dialogTitle" style="margin:0; font-size:16px;"></h2>
+    <p id="dialogMessage" style="margin:0; font-size:12.5px; color:var(--muted); display:none;"></p>
+    <input id="dialogInput" class="clean-input" style="display:none;" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmStudioDialog();}else if(event.key==='Escape'){closeStudioDialog(null);}" />
+    <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+      <button id="dialogCancelBtn" onclick="closeStudioDialog(null)">Cancel</button>
+      <button id="dialogOkBtn" class="primary" onclick="confirmStudioDialog()">OK</button>
     </div>
   </div>
 </div>
@@ -772,13 +805,13 @@ async function fetchJsonWithRetry(url, attempts = 4) {
 
 async function init() {
   try {
-    const cfgData = await fetchJsonWithRetry('/api/config', 4);
+    const cfgData = await fetchJsonWithRetry('/api/config', 6);
     cfg = cfgData.config;
     appIcons = cfgData.appIcons || {};
     runningAppIdSet = new Set((cfgData.runningAppIds || []).map(x => String(x).toLowerCase()));
     const c = cfgData.connectedClients || 0;
-    document.getElementById('connLine').innerHTML =
-      `<span class="dot" style="background:${c > 0 ? 'var(--live)' : 'var(--dim)'}"></span> ${c} ${c === 1 ? 'phone' : 'phones'} connected`;
+    updateConnLine(c);
+    document.getElementById('statusNote').textContent = 'Ready';
     renderAll();
     try {
       if (window.__NATIVE_INITIAL_VIEW === 'qr' || new URLSearchParams(window.location.search).get('view') === 'qr') {
@@ -786,15 +819,17 @@ async function init() {
       }
     } catch (e) {}
   } catch (err) {
-    document.getElementById('statusNote').textContent = 'Could not load companion config: ' + err;
+    document.getElementById('statusNote').textContent = 'Waiting for companion server (' + err + ') — retrying…';
+    setTimeout(init, 1500);
     return;
   }
 
   window.addEventListener('focus', refreshRunningApps);
   setInterval(refreshRunningApps, 4500);
 
-  // Load lightweight app list + autostart first, then hydrate icons in small 25-app batches (zero UI lag)
+  // Load lightweight app list + autostart + relay status first, then hydrate icons in small 25-app batches (zero UI lag)
   fetch('/api/autostart').then(r => r.json()).then(d => updateAutostartBtn(d.enabled)).catch(() => {});
+  refreshRelayStatus();
   fetch('/api/apps?lite=1')
     .then(r => r.json())
     .then(async d => {
@@ -841,6 +876,17 @@ async function openQrModal() {
     const svg = wrap.querySelector('svg');
     if (svg) { svg.style.width = '100%'; svg.style.height = '100%'; }
     document.getElementById('qrWsUrl').textContent = data.wsUrl || '';
+    const relayWrap = document.getElementById('qrRelayWrap');
+    const relayEl = document.getElementById('qrRelayUrl');
+    if (relayWrap && relayEl) {
+      if (data.relayUrl) {
+        relayEl.textContent = data.relayUrl;
+        relayWrap.style.display = 'block';
+      } else {
+        relayEl.textContent = '';
+        relayWrap.style.display = 'none';
+      }
+    }
     document.getElementById('qrToken').textContent = data.token || '';
   } catch (e) {
     wrap.innerHTML = '<span style="color:#b91c1c;font-size:12px;">Could not load QR</span>';
@@ -852,6 +898,9 @@ async function refreshRunningApps() {
     const res = await fetch('/api/apps?lite=1');
     if (!res.ok) return;
     const data = await res.json();
+    if (typeof data.connectedClients === 'number') {
+      updateConnLine(data.connectedClients);
+    }
     const list = data.apps || [];
     const runMap = new Map();
     const nextRunSet = new Set();
@@ -916,6 +965,14 @@ function isAppOpenInCache(appId, appName) {
   return found ? Boolean(found.running) : false;
 }
 
+function updateConnLine(c) {
+  const n = Number(c || 0);
+  const el = document.getElementById('connLine');
+  if (el) {
+    el.innerHTML = `<span class="dot" style="background:${n > 0 ? 'var(--live)' : 'var(--dim)'}"></span> ${n} ${n === 1 ? 'phone' : 'phones'} connected`;
+  }
+}
+
 function markDirty(isDirty = true) {
   dirty = isDirty;
   document.getElementById('unsavedFlag').classList.toggle('show', dirty);
@@ -932,6 +989,50 @@ async function toggleAutostart() {
   const next = document.getElementById('autostartBtn').dataset.enabled !== '1';
   const res = await fetch('/api/autostart', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: next }) });
   updateAutostartBtn((await res.json()).enabled);
+}
+
+function renderRelayUi(d) {
+  const inp = document.getElementById('relayUrlInput');
+  const line = document.getElementById('relayStatusLine');
+  const btn = document.getElementById('relayToggleBtn');
+  if (inp && document.activeElement !== inp && d.url) inp.value = d.url;
+  if (btn) btn.textContent = d.enabled ? 'Save & Reconnect' : 'Enable & Connect';
+  if (line) {
+    if (!d.enabled) {
+      line.innerHTML = 'Relay: <span style="color:var(--dim)">Disabled (LAN only)</span>';
+    } else if (d.connected) {
+      line.innerHTML = 'Relay: <span style="color:var(--live)">Connected to Cloudflare Worker</span>';
+    } else if (d.error) {
+      line.innerHTML = `Relay: <span style="color:#f87171">${String(d.error)}</span>`;
+    } else {
+      line.innerHTML = 'Relay: <span style="color:#fbbf24">Connecting…</span>';
+    }
+  }
+}
+
+async function refreshRelayStatus() {
+  try {
+    const res = await fetch('/api/relay');
+    if (res.ok) renderRelayUi(await res.json());
+  } catch (e) {}
+}
+
+async function saveRelaySettings(enabled) {
+  const inp = document.getElementById('relayUrlInput');
+  const url = inp ? inp.value.trim() : '';
+  const res = await fetch('/api/relay', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled, url }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    document.getElementById('relayStatusLine').innerHTML =
+      `<span style="color:#f87171">${err.detail || 'Failed to save relay URL'}</span>`;
+    return;
+  }
+  renderRelayUi(await res.json());
+  setTimeout(refreshRelayStatus, 1500);
 }
 
 function currentProfile() { return cfg.profiles[activeProfileIdx] || cfg.profiles[0]; }
@@ -1954,7 +2055,7 @@ async function applyButtonEdit() {
     params = { keys: raw.split('+').map(s => s.trim()).filter(Boolean) };
   } else if (type === 'macro') {
     try { params = { steps: JSON.parse(document.getElementById('actMacroSteps').value) }; }
-    catch { alert('Macro steps must be valid JSON array'); return; }
+    catch { notifyStudio('Macro steps must be valid JSON array'); return; }
   } else if (type === 'folder') {
     const prevFolder = editingButtonRef && editingButtonRef.action && editingButtonRef.action.type === 'folder' ? editingButtonRef.action.params : {};
     params = {
@@ -1975,7 +2076,7 @@ async function applyButtonEdit() {
   const reqRs = Math.max(1, Math.min(pg.rows - selectedCoord.row, draft.rowSpan || 1));
   const reqCs = Math.max(1, Math.min(pg.cols - selectedCoord.col, draft.colSpan || 1));
   if (hasCollision(pg.buttons, existing ? existing.id : null, selectedCoord.row, selectedCoord.col, reqRs, reqCs, pg.rows, pg.cols)) {
-    alert(`Size ${reqRs}×${reqCs} overlaps another tile or exceeds the grid.`);
+    notifyStudio(`Size ${reqRs}×${reqCs} overlaps another tile or exceeds the grid.`);
     return;
   }
 
@@ -2047,16 +2148,76 @@ function changeGridSize() {
   renderGrid();
 }
 
-function addPage() {
-  const name = prompt('Page name:', `Page ${currentProfile().pages.length + 1}`);
+function notifyStudio(message) {
+  const el = document.getElementById('statusNote');
+  if (el) el.textContent = message;
+  openStudioDialog({ mode: 'alert', title: 'Notice', message });
+}
+
+let studioDialogResolver = null;
+let studioDialogMode = 'prompt';
+
+function openStudioDialog({ mode = 'prompt', title = '', message = '', defaultValue = '', okLabel = 'OK' }) {
+  return new Promise(resolve => {
+    studioDialogResolver = resolve;
+    studioDialogMode = mode;
+    document.getElementById('dialogTitle').textContent = title;
+    const msgEl = document.getElementById('dialogMessage');
+    if (message) { msgEl.textContent = message; msgEl.style.display = 'block'; }
+    else { msgEl.textContent = ''; msgEl.style.display = 'none'; }
+    const inp = document.getElementById('dialogInput');
+    if (mode === 'prompt') {
+      inp.style.display = 'block';
+      inp.value = defaultValue || '';
+    } else {
+      inp.style.display = 'none';
+    }
+    const cancelBtn = document.getElementById('dialogCancelBtn');
+    cancelBtn.style.display = mode === 'alert' ? 'none' : 'inline-flex';
+    document.getElementById('dialogOkBtn').textContent = okLabel;
+    document.getElementById('dialogBackdrop').classList.add('open');
+    if (mode === 'prompt') {
+      setTimeout(() => { inp.focus(); inp.select(); }, 30);
+    }
+  });
+}
+
+function closeStudioDialog(result) {
+  document.getElementById('dialogBackdrop').classList.remove('open');
+  const fn = studioDialogResolver;
+  studioDialogResolver = null;
+  if (fn) fn(result);
+}
+
+function confirmStudioDialog() {
+  if (studioDialogMode === 'prompt') {
+    const val = (document.getElementById('dialogInput').value || '').trim();
+    closeStudioDialog(val || null);
+  } else {
+    closeStudioDialog(true);
+  }
+}
+
+async function addPage() {
+  const name = await openStudioDialog({
+    mode: 'prompt',
+    title: 'New Page',
+    defaultValue: `Page ${currentProfile().pages.length + 1}`,
+    okLabel: 'Create Page',
+  });
   if (!name) return;
   currentProfile().pages.push({ id: `page-${Date.now().toString(36)}`, name, rows: 3, cols: 6, buttons: [] });
   activePageIdx = currentProfile().pages.length - 1; folderStack = []; selectedCoord = null;
   markDirty(); renderAll();
 }
 
-function addProfile() {
-  const name = prompt('Profile name:', `Profile ${cfg.profiles.length + 1}`);
+async function addProfile() {
+  const name = await openStudioDialog({
+    mode: 'prompt',
+    title: 'New Profile',
+    defaultValue: `Profile ${cfg.profiles.length + 1}`,
+    okLabel: 'Create Profile',
+  });
   if (!name) return;
   cfg.profiles.push({ id: `profile-${Date.now().toString(36)}`, name, linkedAppIds: [], pages: [{ id: `page-${Date.now().toString(36)}`, name: 'Main', rows: 3, cols: 6, buttons: [] }] });
   activeProfileIdx = cfg.profiles.length - 1; activePageIdx = 0; folderStack = []; selectedCoord = null;
@@ -2078,9 +2239,16 @@ function deleteProfile(idx) {
   activePageIdx = 0; folderStack = []; selectedCoord = null; markDirty(); renderAll();
 }
 
-function clearCurrentPage() {
+async function clearCurrentPage() {
   const pg = currentSurface().surface;
-  if (!pg.buttons.length || !confirm('Clear all tiles on this page?')) return;
+  if (!pg.buttons.length) return;
+  const confirmed = await openStudioDialog({
+    mode: 'confirm',
+    title: 'Clear Page',
+    message: 'Clear all tiles on this page?',
+    okLabel: 'Clear Tiles',
+  });
+  if (!confirmed) return;
   pg.buttons = []; selectedCoord = null; markDirty(); renderAll();
 }
 
@@ -2129,14 +2297,14 @@ function addManualShortcutTile() {
   const label = (document.getElementById('manLabel').value || '').trim();
   const key = (document.getElementById('manKey').value || '').trim().toLowerCase();
   const mods = [...document.querySelectorAll('#manMods .span-btn.active')].map(b => b.dataset.mod);
-  if (!key) { alert('Enter or record a target key first.'); return; }
+  if (!key) { notifyStudio('Enter or record a target key first.'); return; }
   const keys = [...mods, key];
   const surf = currentSurface().surface;
   let placed = null;
   for (let r = 0; r < surf.rows && !placed; r++)
     for (let c = 0; c < surf.cols && !placed; c++)
       if (!hasCollision(surf.buttons, null, r, c, 1, 1, surf.rows, surf.cols)) placed = { row: r, col: c };
-  if (!placed) { alert('No empty slots remaining on this page.'); return; }
+  if (!placed) { notifyStudio('No empty slots remaining on this page.'); return; }
   const btn = {
     id: `hk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,5)}`,
     position: { row: placed.row, col: placed.col, rowSpan: 1, colSpan: 1 },
@@ -2216,7 +2384,7 @@ function insertWidget(widgetId) {
       for (let c = 0; c <= surf.cols - cs && !placed; c++)
         if (!hasCollision(surf.buttons, null, r, c, rs, cs, surf.rows, surf.cols)) placed = { row: r, col: c };
   }
-  if (!placed) { alert(`No ${rs}×${cs} space free on this page.`); return; }
+  if (!placed) { notifyStudio(`No ${rs}×${cs} space free on this page.`); return; }
   const btn = JSON.parse(JSON.stringify(w.button));
   btn.id = `w-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,6)}`;
   btn.position = { row: placed.row, col: placed.col, rowSpan: rs, colSpan: cs };
@@ -2286,9 +2454,13 @@ async function saveAndSync() {
   if (!res.ok) { document.getElementById('statusNote').textContent = 'Save failed: ' + await res.text(); syncBtn.textContent = 'Save & Sync'; return; }
   const data = await res.json();
   cfg = data.config; appIcons = data.appIcons || appIcons;
+  if (typeof data.connectedClients === 'number') updateConnLine(data.connectedClients);
   markDirty(false);
   syncBtn.textContent = '✓ Synced';
-  document.getElementById('statusNote').textContent = 'Saved and synced live to connected phones.';
+  const liveCount = Number(data.connectedClients || 0);
+  document.getElementById('statusNote').textContent = liveCount > 0
+    ? `Saved and synced live to ${liveCount} connected ${liveCount === 1 ? 'phone' : 'phones'}.`
+    : 'Saved locally (0 phones currently connected).';
 }
 
 async function exportConfig() {

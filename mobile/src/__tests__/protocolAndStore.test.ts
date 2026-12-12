@@ -43,6 +43,19 @@ describe('parsePairingQr', () => {
     });
   });
 
+  it('parses relay-only QR payloads and normalizes https to wss', () => {
+    const parsed = parsePairingQr(
+      JSON.stringify({
+        relayUrl: 'https://mobile-deck.example.workers.dev/ws?room=r1&role=mobile',
+        token: 'secret-token',
+      })
+    );
+    expect(parsed.host).toBe('');
+    expect(parsed.port).toBe(8475);
+    expect(parsed.relayUrl).toBe('wss://mobile-deck.example.workers.dev/ws?room=r1&role=mobile');
+    expect(parsed.token).toBe('secret-token');
+  });
+
   it('rejects missing token or out-of-range port', () => {
     expect(() => parsePairingQr(JSON.stringify({ host: '1.2.3.4', port: 80, token: 't' }))).toThrow(
       'invalid port'
@@ -202,5 +215,66 @@ describe('DeckSocketClient', () => {
     const res = await actionPromise;
     expect(res.ok).toBe(true);
     client.disconnect(true);
+  });
+
+  it('fails over from unreachable LAN to Cloudflare relayUrl', async () => {
+    jest.useFakeTimers();
+    const openedUrls: string[] = [];
+    const sockets: Array<{
+      readyState: number;
+      onopen: (() => void) | null;
+      onmessage: ((e: { data: string }) => void) | null;
+      onerror: (() => void) | null;
+      onclose: ((e: { code: number; reason?: string }) => void) | null;
+      send: (d: string) => void;
+      close: () => void;
+    }> = [];
+
+    class MockWebSocket {
+      static CONNECTING = 0;
+      static OPEN = 1;
+      readyState = 0;
+      onopen: (() => void) | null = null;
+      onmessage: ((e: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: ((e: { code: number; reason?: string }) => void) | null = null;
+      constructor(public url: string) {
+        openedUrls.push(url);
+        sockets.push(this);
+      }
+      send() {}
+      close() {
+        this.readyState = 3;
+      }
+    }
+
+    (globalThis as unknown as { WebSocket: unknown }).WebSocket = MockWebSocket;
+
+    const client = new DeckSocketClient({
+      onStatusChange: jest.fn(),
+      onConfig: jest.fn(),
+      onStateUpdate: jest.fn(),
+      onForegroundApp: jest.fn(),
+      onServerError: jest.fn(),
+    });
+
+    client.connect(
+      {
+        host: '192.168.1.34',
+        port: 8475,
+        token: 'tok',
+        relayUrl: 'wss://relay.example.workers.dev/ws?room=r1&role=mobile',
+      },
+      'dev-relay'
+    );
+
+    expect(openedUrls[0]).toBe('ws://192.168.1.34:8475/ws');
+    // Simulate unreachable LAN closing cleanly
+    sockets[0].onclose?.({ code: 1006, reason: 'LAN unreachable' });
+    jest.advanceTimersByTime(200);
+
+    expect(openedUrls[1]).toBe('wss://relay.example.workers.dev/ws?room=r1&role=mobile');
+    client.disconnect(true);
+    jest.useRealTimers();
   });
 });

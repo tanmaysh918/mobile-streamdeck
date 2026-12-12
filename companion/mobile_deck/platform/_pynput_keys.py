@@ -2,9 +2,22 @@
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 from .base import PlatformError
+
+_CONTROLLER_LOCK = threading.Lock()
+_CONTROLLER: Any = None
+
+
+def _get_controller() -> Any:
+    from pynput.keyboard import Controller
+
+    global _CONTROLLER
+    if _CONTROLLER is None:
+        _CONTROLLER = Controller()
+    return _CONTROLLER
 
 
 def send_hotkey_via_pynput(keys: list[str], *, super_alias: str = "cmd") -> None:
@@ -66,22 +79,23 @@ def send_hotkey_via_pynput(keys: list[str], *, super_alias: str = "cmd") -> None
     if not resolved:
         raise PlatformError("Hotkey resolved to zero keys")
 
-    controller = Controller()
-    pressed: list[Any] = []
-    try:
-        for key in resolved[:-1]:
-            controller.press(key)
-            pressed.append(key)
-        controller.press(resolved[-1])
-        controller.release(resolved[-1])
-    except Exception as exc:
-        raise PlatformError(f"Failed to send hotkey {keys}: {exc}") from exc
-    finally:
-        for key in reversed(pressed):
-            try:
-                controller.release(key)
-            except Exception:
-                pass
+    with _CONTROLLER_LOCK:
+        controller = _get_controller()
+        pressed: list[Any] = []
+        try:
+            for key in resolved[:-1]:
+                controller.press(key)
+                pressed.append(key)
+            controller.press(resolved[-1])
+            controller.release(resolved[-1])
+        except Exception as exc:
+            raise PlatformError(f"Failed to send hotkey {keys}: {exc}") from exc
+        finally:
+            for key in reversed(pressed):
+                try:
+                    controller.release(key)
+                except Exception:
+                    pass
 
 
 def press_media_key_via_pynput(command: str) -> None:
@@ -103,9 +117,10 @@ def press_media_key_via_pynput(command: str) -> None:
     if target is None:
         raise PlatformError(f"Unsupported media command: {command!r}")
 
-    controller = Controller()
-    controller.press(target)
-    controller.release(target)
+    with _CONTROLLER_LOCK:
+        controller = _get_controller()
+        controller.press(target)
+        controller.release(target)
 
 
 def type_text_via_pynput(text: str) -> None:
@@ -115,5 +130,6 @@ def type_text_via_pynput(text: str) -> None:
     except Exception as exc:
         raise PlatformError(f"pynput keyboard backend unavailable: {exc}") from exc
 
-    controller = Controller()
-    controller.type(text)
+    with _CONTROLLER_LOCK:
+        controller = _get_controller()
+        controller.type(text)

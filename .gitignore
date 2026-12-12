@@ -10,11 +10,13 @@ companion/*.egg-info/
 *.pyc
 .pytest_cache/
 
-# Mobile / Node
-mobile/node_modules/
+# Mobile / Relay / Node
+node_modules/
+**/node_modules/
 mobile/.expo/
 mobile/dist/
 mobile/ios/
 mobile/android/
+relay/.wrangler/
 npm-debug.log*
 yarn-error.log*

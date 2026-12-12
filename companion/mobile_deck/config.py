@@ -142,6 +142,10 @@ class ServerSettings(BaseModel):
     serverName: str = "MobileDeck Companion"
     autostart: bool = False
     tlsEnabled: bool = False
+    relayEnabled: bool = False
+    relayUrl: str = ""
+    relayRoomId: str = Field(default_factory=lambda: secrets.token_urlsafe(12))
+    relaySecret: str = Field(default_factory=lambda: secrets.token_urlsafe(24))
 
 
 class DeckConfig(BaseModel):

@@ -36,7 +36,7 @@ def _run_osascript(script: str) -> str:
         ["osascript", "-e", script],
         capture_output=True,
         text=True,
-        timeout=8,
+        timeout=2.5,
     )
     if proc.returncode != 0:
         err = proc.stderr.strip() or proc.stdout.strip() or "osascript failed"
@@ -51,6 +51,7 @@ class MacOSAdapter(PlatformAdapter):
 
     def __init__(self) -> None:
         self._last_input_vol = 80
+        self._shortcuts_cache: tuple[float, set[str]] = (0.0, set())
 
     def _require_accessibility(self) -> None:
         if not _is_macos_accessibility_trusted():
@@ -324,8 +325,17 @@ class MacOSAdapter(PlatformAdapter):
             )
 
             # If AX couldn't un-minimize (e.g. missing AX or app keeps minimized window out of AXWindows),
-            # ask the app directly to un-miniaturize + reopen + activate.
+            # try fast `open -a` directly for non-bundle-ID names like "calendar", or AppleScript reopen for bundle IDs.
             if total_restored == 0 and (total_visible == 0 or saw_minimized):
+                if "." not in app_id:
+                    proc_a = subprocess.run(
+                        ["open", "-a", name or app_id],
+                        capture_output=True,
+                        text=True,
+                        timeout=3,
+                    )
+                    if proc_a.returncode == 0:
+                        return
                 target_ref = (
                     f'application id "{esc_id}"'
                     if "." in app_id
@@ -350,7 +360,7 @@ class MacOSAdapter(PlatformAdapter):
                 except Exception:
                     pass
 
-            proc = subprocess.run(["open", "-b", app_id], capture_output=True, text=True, timeout=8)
+            proc = subprocess.run(["open", "-b", app_id], capture_output=True, text=True, timeout=4)
             if proc.returncode == 0 or total_restored > 0 or total_visible > 0:
                 return
 
@@ -769,16 +779,21 @@ class MacOSAdapter(PlatformAdapter):
             else ["Turn Off Do Not Disturb", "Toggle Do Not Disturb", "Do Not Disturb"]
         )
         try:
-            listed = subprocess.run(["shortcuts", "list"], capture_output=True, text=True, timeout=3)
-            if listed.returncode == 0:
-                available = {line.strip() for line in listed.stdout.splitlines() if line.strip()}
+            now = time.monotonic()
+            cached_ts, available = self._shortcuts_cache
+            if now - cached_ts > 60.0 or not available:
+                listed = subprocess.run(["shortcuts", "list"], capture_output=True, text=True, timeout=3)
+                if listed.returncode == 0:
+                    available = {line.strip() for line in listed.stdout.splitlines() if line.strip()}
+                    self._shortcuts_cache = (now, available)
+            if available:
                 for candidate in shortcut_candidates:
                     if candidate in available:
                         proc = subprocess.run(
                             ["shortcuts", "run", candidate],
                             capture_output=True,
                             text=True,
-                            timeout=8,
+                            timeout=4,
                         )
                         if proc.returncode == 0:
                             return True
@@ -787,6 +802,18 @@ class MacOSAdapter(PlatformAdapter):
         return False
 
     def get_foreground_app(self) -> Optional[dict[str, str]]:
+        try:
+            import AppKit  # type: ignore[import-not-found]
+
+            app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+            if app is not None:
+                bid = str(app.bundleIdentifier() or "").strip()
+                pname = str(app.localizedName() or "").strip()
+                if bid or pname:
+                    return {"appId": bid or pname, "title": pname or bid}
+        except Exception:
+            pass
+
         script = (
             'tell application "System Events"\n'
             '  set fp to first application process whose frontmost is true\n'

@@ -176,7 +176,21 @@ def main() -> None:
         hidden.extend(["AppKit", "Foundation", "objc", "ApplicationServices", "Quartz"])
     elif sys.platform == "win32":
         hidden.extend(
-            ["webview", "win32gui", "win32con", "win32process", "win32api", "pycaw", "comtypes"]
+            [
+                "webview",
+                "win32gui",
+                "win32con",
+                "win32process",
+                "win32api",
+                "win32ui",
+                "win32com",
+                "win32com.client",
+                "pythoncom",
+                "pywintypes",
+                "pycaw",
+                "comtypes",
+                "psutil",
+            ]
         )
         cmd.extend(["--collect-all", "webview"])
 

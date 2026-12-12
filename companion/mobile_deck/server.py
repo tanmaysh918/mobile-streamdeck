@@ -8,7 +8,9 @@ import io
 import ipaddress
 import json
 import logging
+import secrets
 import socket
+import weakref
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Optional
@@ -32,6 +34,7 @@ from .live_info import invalidate_audio_hud_cache, read_live_metric
 from .templates import get_starter_templates, get_widget_library
 from .web_ui import WEB_CONFIG_HTML
 from .platform import PlatformAdapter, create_platform_adapter
+from .relay import RelayBridge, build_mobile_relay_ws_url, normalize_relay_ws_base
 from .protocol import (
     PROTOCOL_VERSION,
     ActionResultMessage,
@@ -118,6 +121,7 @@ class CompanionRuntime:
     live_states: dict[str, dict[str, object]] = field(default_factory=dict)
     last_foreground_app: Optional[dict[str, str]] = None
     last_running_app_ids: Optional[set[str]] = None
+    relay_bridge: Optional[RelayBridge] = None
 
 
 def create_runtime(
@@ -148,16 +152,21 @@ def build_pairing_payload(
     cert_fingerprint: Optional[str] = None,
 ) -> dict[str, object]:
     """Build the QR pairing JSON payload for the mobile app."""
+    srv = store.config.server
     payload: dict[str, object] = {
         "host": lan_ip or detect_lan_ip(),
-        "port": store.config.server.port,
+        "port": srv.port,
         "token": store.config.security.pairingToken,
-        "serverName": store.config.server.serverName,
+        "serverName": srv.serverName,
     }
-    if store.config.server.tlsEnabled:
+    if srv.tlsEnabled:
         payload["tls"] = True
         if cert_fingerprint:
             payload["certFingerprint"] = cert_fingerprint
+    if srv.relayEnabled and srv.relayUrl:
+        relay_ws = build_mobile_relay_ws_url(srv.relayUrl, srv.relayRoomId)
+        if relay_ws:
+            payload["relayUrl"] = relay_ws
     return payload
 
 
@@ -178,10 +187,17 @@ def render_pairing_qr_svg(payload_json: str) -> str:
         return f"<p>QR generator unavailable ({html.escape(str(exc))}). Install <code>qrcode</code>.</p>"
 
 
-async def resolve_toggle_state(rt: CompanionRuntime, button: ButtonConfig) -> bool:
+async def resolve_toggle_state(
+    rt: CompanionRuntime,
+    button: ButtonConfig,
+    *,
+    prefer_cached: bool = False,
+) -> bool:
     """Resolve current ON/OFF state from OS stateSource or local runtime tracking."""
     if button.toggle is None:
         return False
+    if prefer_cached and button.id in rt.toggle_states:
+        return rt.toggle_states[button.id]
     source = button.toggle.stateSource
     if source != "local":
         os_val = await asyncio.to_thread(rt.platform.get_state, source)
@@ -284,6 +300,15 @@ def apply_client_config_update(rt: CompanionRuntime, raw_config: dict[str, objec
     """Validate and persist a client config update while preserving companion security settings."""
     candidate = dict(raw_config)
     candidate["security"] = rt.store.config.security.model_dump()
+    cur_srv = rt.store.config.server.model_dump()
+    incoming_srv = candidate.get("server")
+    if isinstance(incoming_srv, dict):
+        merged_srv = dict(cur_srv)
+        merged_srv.update(incoming_srv)
+        merged_srv["relaySecret"] = cur_srv.get("relaySecret", secrets.token_urlsafe(24))
+        candidate["server"] = merged_srv
+    else:
+        candidate["server"] = cur_srv
     candidate["schemaVersion"] = rt.store.config.schemaVersion
     validated = DeckConfig.model_validate(candidate)
     rt.store.save(validated)
@@ -357,9 +382,12 @@ def create_app(
     enable_mdns: bool = True,
     enable_state_sync: bool = True,
     enable_foreground_watch: bool = True,
+    enable_relay: bool = True,
 ) -> FastAPI:
     """Create the FastAPI application with health, QR pairing, and WebSocket endpoints."""
     rt = runtime or create_runtime()
+    if rt.relay_bridge is None:
+        rt.relay_bridge = RelayBridge(rt.store, lambda vws: _serve_client_session(vws, rt))
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -378,9 +406,13 @@ def create_app(
             sync_task = asyncio.create_task(_state_sync_loop(rt))
         if enable_foreground_watch:
             fg_task = asyncio.create_task(_foreground_app_loop(rt))
+        if enable_relay and rt.relay_bridge is not None:
+            rt.relay_bridge.start()
         try:
             yield
         finally:
+            if rt.relay_bridge is not None:
+                await rt.relay_bridge.stop()
             for task in (sync_task, fg_task):
                 if task is not None:
                     task.cancel()
@@ -448,7 +480,12 @@ def create_app(
         await broadcast_model(
             rt, ConfigMessage(config=sanitized, appIcons=app_icons, runningAppIds=sorted(running_ids))
         )
-        return {"config": sanitized, "appIcons": app_icons, "runningAppIds": sorted(running_ids)}
+        return {
+            "config": sanitized,
+            "appIcons": app_icons,
+            "runningAppIds": sorted(running_ids),
+            "connectedClients": len(rt.active_connections),
+        }
 
     @app.get("/api/config/export")
     async def api_export_config(request: Request) -> Response:
@@ -480,7 +517,12 @@ def create_app(
         await broadcast_model(
             rt, ConfigMessage(config=sanitized, appIcons=app_icons, runningAppIds=sorted(running_ids))
         )
-        return {"config": sanitized, "appIcons": app_icons, "runningAppIds": sorted(running_ids)}
+        return {
+            "config": sanitized,
+            "appIcons": app_icons,
+            "runningAppIds": sorted(running_ids),
+            "connectedClients": len(rt.active_connections),
+        }
 
     @app.get("/api/apps")
     async def api_list_apps(
@@ -493,12 +535,17 @@ def create_app(
         apps = await asyncio.to_thread(rt.platform.list_apps)
         total = len(apps)
         if lite:
-            return {"apps": apps, "total": total}
+            return {"apps": apps, "total": total, "connectedClients": len(rt.active_connections)}
         sliced = apps[offset : offset + limit] if limit > 0 else apps[offset:]
         enriched = await asyncio.to_thread(
             _enrich_apps_with_icons, sliced, cache_dir=rt.store.path.parent / "icons"
         )
-        return {"apps": enriched, "total": total, "offset": offset}
+        return {
+            "apps": enriched,
+            "total": total,
+            "offset": offset,
+            "connectedClients": len(rt.active_connections),
+        }
 
     @app.get("/api/templates")
     async def api_list_templates(request: Request) -> dict[str, object]:
@@ -535,6 +582,47 @@ def create_app(
         rt.store.save()
         return {"enabled": actual}
 
+    @app.get("/api/relay")
+    async def api_get_relay(request: Request) -> dict[str, object]:
+        _require_loopback(request)
+        assert rt.relay_bridge is not None
+        return rt.relay_bridge.status_dict()
+
+    @app.post("/api/relay")
+    async def api_set_relay(
+        request: Request, payload: dict[str, object] = Body(...)
+    ) -> dict[str, object]:
+        _require_loopback(request)
+        srv = rt.store.config.server
+        if "url" in payload:
+            raw_url = str(payload.get("url") or "").strip()
+            if raw_url:
+                normalized = normalize_relay_ws_base(raw_url)
+                if not normalized:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Invalid Cloudflare Worker relay URL (use https://... or wss://...)",
+                    )
+                srv.relayUrl = normalized
+            else:
+                srv.relayUrl = ""
+        if "enabled" in payload:
+            srv.relayEnabled = bool(payload["enabled"])
+        if payload.get("regenerateRoom"):
+            srv.relayRoomId = secrets.token_urlsafe(12)
+            srv.relaySecret = secrets.token_urlsafe(24)
+        else:
+            if not srv.relayRoomId:
+                srv.relayRoomId = secrets.token_urlsafe(12)
+            if not srv.relaySecret:
+                srv.relaySecret = secrets.token_urlsafe(24)
+
+        rt.store.save()
+        if rt.relay_bridge is not None:
+            rt.relay_bridge.trigger_reconnect()
+            return rt.relay_bridge.status_dict()
+        return {}
+
     @app.post("/api/devices/{device_id}/revoke")
     async def api_revoke_device(request: Request, device_id: str) -> dict[str, object]:
         _require_loopback(request)
@@ -560,6 +648,7 @@ def create_app(
         return {
             "svg": svg,
             "wsUrl": ws_addr,
+            "relayUrl": payload.get("relayUrl", ""),
             "token": rt.store.config.security.pairingToken,
             "payload": payload,
         }
@@ -649,36 +738,54 @@ def create_app(
         if not is_lan_client(client_host):
             await websocket.close(code=4003, reason="LAN connections only")
             return
-
-        await websocket.accept()
-        await _send_model(
-            websocket,
-            HelloMessage(
-                protocolVersion=PROTOCOL_VERSION,
-                serverName=rt.store.config.server.serverName,
-                platform=rt.platform.name,
-                requiresAuth=True,
-            ),
-        )
-
-        device_id = await _authenticate_connection(websocket, rt)
-        if device_id is None:
-            return
-
-        rt.active_connections[device_id] = websocket
-        try:
-            await _handle_authenticated_loop(websocket, rt, device_id)
-        except WebSocketDisconnect:
-            logger.info("Device %s disconnected", device_id)
-        finally:
-            if rt.active_connections.get(device_id) is websocket:
-                rt.active_connections.pop(device_id, None)
+        await _serve_client_session(websocket, rt)
 
     return app
 
 
+async def _serve_client_session(websocket: object, rt: CompanionRuntime) -> None:
+    """Run hello -> auth -> message loop for a LAN WebSocket or Cloudflare Relay client."""
+    await websocket.accept()  # type: ignore[attr-defined]
+    await _send_model(
+        websocket,  # type: ignore[arg-type]
+        HelloMessage(
+            protocolVersion=PROTOCOL_VERSION,
+            serverName=rt.store.config.server.serverName,
+            platform=rt.platform.name,
+            requiresAuth=True,
+        ),
+    )
+
+    device_id = await _authenticate_connection(websocket, rt)  # type: ignore[arg-type]
+    if device_id is None:
+        return
+
+    rt.active_connections[device_id] = websocket  # type: ignore[assignment]
+    transport = "relay" if getattr(websocket, "conn_id", None) else "lan"
+    logger.info("Device %s authenticated via %s", device_id, transport)
+    try:
+        await _handle_authenticated_loop(websocket, rt, device_id)  # type: ignore[arg-type]
+    except WebSocketDisconnect:
+        logger.info("Device %s disconnected (%s)", device_id, transport)
+    finally:
+        if rt.active_connections.get(device_id) is websocket:
+            rt.active_connections.pop(device_id, None)
+
+
+_WS_SEND_LOCKS: weakref.WeakKeyDictionary[object, asyncio.Lock] = weakref.WeakKeyDictionary()
+
+
 async def _send_model(websocket: WebSocket, model: object) -> None:
-    await websocket.send_text(model.model_dump_json())  # type: ignore[attr-defined]
+    lock = _WS_SEND_LOCKS.get(websocket)
+    if lock is None:
+        lock = asyncio.Lock()
+        try:
+            _WS_SEND_LOCKS[websocket] = lock
+        except TypeError:
+            await websocket.send_text(model.model_dump_json())  # type: ignore[attr-defined]
+            return
+    async with lock:
+        await websocket.send_text(model.model_dump_json())  # type: ignore[attr-defined]
 
 
 async def _authenticate_connection(
@@ -733,131 +840,148 @@ async def _handle_authenticated_loop(
     websocket: WebSocket, rt: CompanionRuntime, device_id: str
 ) -> None:
     """Process authenticated messages until disconnect."""
-    while True:
-        raw_text = await websocket.receive_text()
-        try:
-            msg = parse_client_message(raw_text)
-        except (ValidationError, ValueError) as exc:
-            await _send_model(
-                websocket,
-                ErrorMessage(code="validation_error", message=str(exc)),
-            )
-            continue
-
-        if isinstance(msg, PingMessage):
-            await _send_model(
-                websocket,
-                PongMessage(id=msg.id, clientTime=msg.clientTime),
-            )
-        elif isinstance(msg, GetConfigMessage):
-            sanitized = sanitize_config_for_client(rt.store.config.model_dump())
-            aud = await asyncio.to_thread(read_live_metric, "audio_hud")
-            live_vol = aud.get("volume", 50)
-            live_muted = bool(aud.get("muted", False))
-            for prof in sanitized.get("profiles", []):
-                if not isinstance(prof, dict):
-                    continue
-                for pg in prof.get("pages", []):
-                    if not isinstance(pg, dict):
-                        continue
-                    for bdict in pg.get("buttons", []):
-                        if not isinstance(bdict, dict):
-                            continue
-                        act = bdict.get("action")
-                        if isinstance(act, dict) and act.get("type") == "media":
-                            prm = act.get("params")
-                            if isinstance(prm, dict) and prm.get("command") == "set_volume":
-                                prm["level"] = live_vol
-                                rt.live_states[str(bdict.get("id", ""))] = {
-                                    "level": live_vol,
-                                    "muted": live_muted,
-                                }
-            icon_cache = rt.store.path.parent / "icons"
-            app_icons = await asyncio.to_thread(
-                resolve_app_icons_for_config, rt.store.config, cache_dir=icon_cache
-            )
-            running_ids = await asyncio.to_thread(_collect_running_app_ids, rt.platform)
-            rt.last_running_app_ids = set(running_ids)
-            for button in rt.store.config.iter_buttons():
-                if button.action.type == "switch_app":
-                    rt.live_states[button.id] = {
-                        "running": _is_switch_app_running(button, running_ids)
-                    }
-            logger.info("Sending config to %s (%d app icons)", device_id, len(app_icons))
-            await _send_model(
-                websocket,
-                ConfigMessage(
-                    id=msg.id,
-                    config=sanitized,
-                    appIcons=app_icons,
-                    runningAppIds=sorted(running_ids),
-                ),
-            )
-            for button in rt.store.config.iter_buttons():
-                if button.toggle is not None:
-                    active = await resolve_toggle_state(rt, button)
-                    await _send_model(
-                        websocket,
-                        StateUpdateMessage(buttonId=button.id, state={"active": active}),
-                    )
-                if button.action.type == "live_info":
-                    metric = str(button.action.params.get("metric", "clock"))
-                    data = await asyncio.to_thread(
-                        read_live_metric,
-                        metric,
-                        button_id=button.id,
-                        params=button.action.params,
-                    )
-                    rt.live_states[button.id] = data
-                    await _send_model(
-                        websocket,
-                        StateUpdateMessage(buttonId=button.id, state=data),
-                    )
-        elif isinstance(msg, UpdateConfigMessage):
+    action_tasks: set[asyncio.Task[None]] = set()
+    try:
+        while True:
+            raw_text = await websocket.receive_text()
             try:
-                updated = apply_client_config_update(rt, msg.config)
+                msg = parse_client_message(raw_text)
             except (ValidationError, ValueError) as exc:
                 await _send_model(
                     websocket,
-                    ErrorMessage(id=msg.id, code="config_invalid", message=str(exc)),
+                    ErrorMessage(code="validation_error", message=str(exc)),
                 )
                 continue
-            sanitized = sanitize_config_for_client(updated.model_dump())
-            icon_cache = rt.store.path.parent / "icons"
-            app_icons = await asyncio.to_thread(
-                resolve_app_icons_for_config, updated, cache_dir=icon_cache
-            )
-            running_ids = await asyncio.to_thread(_collect_running_app_ids, rt.platform)
-            rt.last_running_app_ids = set(running_ids)
-            await broadcast_model(
-                rt,
-                ConfigMessage(
-                    id=msg.id,
-                    config=sanitized,
-                    appIcons=app_icons,
-                    runningAppIds=sorted(running_ids),
-                ),
-            )
-        elif isinstance(msg, ListAppsMessage):
-            apps = await asyncio.to_thread(rt.platform.list_apps)
-            enriched = await asyncio.to_thread(
-                _enrich_apps_with_icons, apps, cache_dir=rt.store.path.parent / "icons"
-            )
-            await _send_model(
-                websocket,
-                AppsMessage(id=msg.id, apps=enriched),
-            )
-        elif isinstance(msg, RunActionMessage):
-            await _handle_run_action(websocket, rt, device_id, msg)
-        else:
-            await _send_model(
-                websocket,
-                ErrorMessage(
-                    id=msg.id,
-                    code="not_implemented",
-                    message=f"Message type {msg.type!r} is scheduled for a later milestone",
-                ),
-            )
+
+            if isinstance(msg, PingMessage):
+                await _send_model(
+                    websocket,
+                    PongMessage(id=msg.id, clientTime=msg.clientTime),
+                )
+            elif isinstance(msg, GetConfigMessage):
+                sanitized = sanitize_config_for_client(rt.store.config.model_dump())
+                aud = await asyncio.to_thread(read_live_metric, "audio_hud")
+                live_vol = aud.get("volume", 50)
+                live_muted = bool(aud.get("muted", False))
+                for prof in sanitized.get("profiles", []):
+                    if not isinstance(prof, dict):
+                        continue
+                    for pg in prof.get("pages", []):
+                        if not isinstance(pg, dict):
+                            continue
+                        for bdict in pg.get("buttons", []):
+                            if not isinstance(bdict, dict):
+                                continue
+                            act = bdict.get("action")
+                            if isinstance(act, dict) and act.get("type") == "media":
+                                prm = act.get("params")
+                                if isinstance(prm, dict) and prm.get("command") == "set_volume":
+                                    prm["level"] = live_vol
+                                    rt.live_states[str(bdict.get("id", ""))] = {
+                                        "level": live_vol,
+                                        "muted": live_muted,
+                                    }
+                icon_cache = rt.store.path.parent / "icons"
+                app_icons = await asyncio.to_thread(
+                    resolve_app_icons_for_config, rt.store.config, cache_dir=icon_cache
+                )
+                running_ids = await asyncio.to_thread(_collect_running_app_ids, rt.platform)
+                rt.last_running_app_ids = set(running_ids)
+                for button in rt.store.config.iter_buttons():
+                    if button.action.type == "switch_app":
+                        rt.live_states[button.id] = {
+                            "running": _is_switch_app_running(button, running_ids)
+                        }
+                logger.info("Sending config to %s (%d app icons)", device_id, len(app_icons))
+                await _send_model(
+                    websocket,
+                    ConfigMessage(
+                        id=msg.id,
+                        config=sanitized,
+                        appIcons=app_icons,
+                        runningAppIds=sorted(running_ids),
+                    ),
+                )
+                for button in rt.store.config.iter_buttons():
+                    if button.toggle is not None:
+                        active = await resolve_toggle_state(rt, button)
+                        await _send_model(
+                            websocket,
+                            StateUpdateMessage(buttonId=button.id, state={"active": active}),
+                        )
+                    if button.action.type == "live_info":
+                        metric = str(button.action.params.get("metric", "clock"))
+                        data = await asyncio.to_thread(
+                            read_live_metric,
+                            metric,
+                            button_id=button.id,
+                            params=button.action.params,
+                        )
+                        rt.live_states[button.id] = data
+                        await _send_model(
+                            websocket,
+                            StateUpdateMessage(buttonId=button.id, state=data),
+                        )
+            elif isinstance(msg, UpdateConfigMessage):
+                try:
+                    updated = apply_client_config_update(rt, msg.config)
+                except (ValidationError, ValueError) as exc:
+                    await _send_model(
+                        websocket,
+                        ErrorMessage(id=msg.id, code="config_invalid", message=str(exc)),
+                    )
+                    continue
+                sanitized = sanitize_config_for_client(updated.model_dump())
+                icon_cache = rt.store.path.parent / "icons"
+                app_icons = await asyncio.to_thread(
+                    resolve_app_icons_for_config, updated, cache_dir=icon_cache
+                )
+                running_ids = await asyncio.to_thread(_collect_running_app_ids, rt.platform)
+                rt.last_running_app_ids = set(running_ids)
+                await broadcast_model(
+                    rt,
+                    ConfigMessage(
+                        id=msg.id,
+                        config=sanitized,
+                        appIcons=app_icons,
+                        runningAppIds=sorted(running_ids),
+                    ),
+                )
+            elif isinstance(msg, ListAppsMessage):
+                apps = await asyncio.to_thread(rt.platform.list_apps)
+                enriched = await asyncio.to_thread(
+                    _enrich_apps_with_icons, apps, cache_dir=rt.store.path.parent / "icons"
+                )
+                await _send_model(
+                    websocket,
+                    AppsMessage(id=msg.id, apps=enriched),
+                )
+            elif isinstance(msg, RunActionMessage):
+                task = asyncio.create_task(_handle_run_action(websocket, rt, device_id, msg))
+                action_tasks.add(task)
+
+                def _on_action_done(t: asyncio.Task[None]) -> None:
+                    action_tasks.discard(t)
+                    if not t.cancelled():
+                        exc = t.exception()
+                        if exc is not None:
+                            logger.warning("Action task for %s ended with %r", device_id, exc)
+
+                task.add_done_callback(_on_action_done)
+            else:
+                await _send_model(
+                    websocket,
+                    ErrorMessage(
+                        id=msg.id,
+                        code="not_implemented",
+                        message=f"Message type {msg.type!r} is scheduled for a later milestone",
+                    ),
+                )
+    finally:
+        for task in list(action_tasks):
+            task.cancel()
+        if action_tasks:
+            await asyncio.gather(*action_tasks, return_exceptions=True)
 
 
 async def _handle_run_action(
@@ -900,46 +1024,69 @@ async def _handle_run_action(
         return
 
     next_toggle_active: Optional[bool] = None
-    if msg.trigger == "tap" and button.toggle is not None:
-        current_active = await resolve_toggle_state(rt, button)
-        next_toggle_active = not current_active
-        spec = button.toggle.onState.action if next_toggle_active else button.toggle.offState.action
-    elif msg.trigger == "long_press" and button.longPressAction is None and button.action.type == "live_info":
-        lmetric = str(button.action.params.get("metric", ""))
-        if lmetric in {"pomodoro", "stopwatch", "counter"}:
-            spec = ActionSpec(type="live_info", params={**button.action.params, "op": "reset"})
-        elif lmetric == "audio_hud":
-            spec = ActionSpec(type="live_info", params={**button.action.params, "op": "toggle_mic"})
+    try:
+        if msg.trigger == "tap" and button.toggle is not None:
+            current_active = await resolve_toggle_state(rt, button, prefer_cached=True)
+            next_toggle_active = not current_active
+            raw_spec = button.toggle.onState.action if next_toggle_active else button.toggle.offState.action
+            if raw_spec.type == "toggle_state" and raw_spec.params.get("active") is None:
+                spec = ActionSpec(
+                    type=raw_spec.type,
+                    params={**raw_spec.params, "active": next_toggle_active},
+                )
+            else:
+                spec = raw_spec
+        elif msg.trigger == "long_press" and button.longPressAction is None and button.action.type == "live_info":
+            lmetric = str(button.action.params.get("metric", ""))
+            if lmetric in {"pomodoro", "stopwatch", "counter"}:
+                spec = ActionSpec(type="live_info", params={**button.action.params, "op": "reset"})
+            elif lmetric == "audio_hud":
+                spec = ActionSpec(type="live_info", params={**button.action.params, "op": "toggle_mic"})
+            else:
+                spec = None
         else:
-            spec = None
-    else:
-        spec = button.longPressAction if msg.trigger == "long_press" else button.action
+            spec = button.longPressAction if msg.trigger == "long_press" else button.action
 
-    if spec is None:
-        err = f"Button {msg.buttonId!r} has no long-press action configured"
+        if spec is None:
+            err = f"Button {msg.buttonId!r} has no long-press action configured"
+            rt.audit.record(
+                device_id=device_id,
+                button_id=msg.buttonId,
+                action_type="none",
+                trigger=msg.trigger,
+                ok=False,
+                error=err,
+            )
+            await _send_model(
+                websocket,
+                ActionResultMessage(id=msg.id, buttonId=msg.buttonId, ok=False, error=err),
+            )
+            return
+
+        ctx = ActionContext(
+            platform=rt.platform,
+            store=rt.store,
+            device_id=device_id,
+            button_id=msg.buttonId,
+            params_override=msg.paramsOverride,
+            registry=rt.registry,
+        )
+        outcome = await rt.registry.dispatch(spec, ctx)
+    except Exception as exc:
+        logger.exception("Unhandled error in _handle_run_action for %s", msg.buttonId)
         rt.audit.record(
             device_id=device_id,
             button_id=msg.buttonId,
-            action_type="none",
+            action_type=button.action.type,
             trigger=msg.trigger,
             ok=False,
-            error=err,
+            error=str(exc),
         )
         await _send_model(
             websocket,
-            ActionResultMessage(id=msg.id, buttonId=msg.buttonId, ok=False, error=err),
+            ActionResultMessage(id=msg.id, buttonId=msg.buttonId, ok=False, error=str(exc)),
         )
         return
-
-    ctx = ActionContext(
-        platform=rt.platform,
-        store=rt.store,
-        device_id=device_id,
-        button_id=msg.buttonId,
-        params_override=msg.paramsOverride,
-        registry=rt.registry,
-    )
-    outcome = await rt.registry.dispatch(spec, ctx)
     rt.audit.record(
         device_id=device_id,
         button_id=msg.buttonId,
@@ -1001,10 +1148,6 @@ async def _handle_run_action(
                     await broadcast_model(rt, StateUpdateMessage(buttonId=button.id, state=vol_state))
 
     if outcome.ok and next_toggle_active is not None and button.toggle is not None:
-        if button.toggle.stateSource == "local":
-            final_active = next_toggle_active
-        else:
-            os_val = await asyncio.to_thread(rt.platform.get_state, button.toggle.stateSource)
-            final_active = next_toggle_active if os_val is None else os_val
+        final_active = next_toggle_active
         rt.toggle_states[button.id] = final_active
         await broadcast_state_update(rt, button.id, final_active)

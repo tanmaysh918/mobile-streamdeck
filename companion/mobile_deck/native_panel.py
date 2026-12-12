@@ -175,7 +175,7 @@ def _load_initial_panel_html(url: str, *, origin_scheme: str, base_url: str, ini
     """Load Studio HTML with loopback retry (or bundled WEB_CONFIG_HTML fallback) and inject bridge."""
     import time
 
-    for attempt in range(4):
+    for attempt in range(10):
         try:
             status, _, body = _proxy_loopback_request(
                 url, origin_scheme=origin_scheme, base_url=base_url, method="GET"
@@ -185,7 +185,7 @@ def _load_initial_panel_html(url: str, *, origin_scheme: str, base_url: str, ini
                 return _inject_native_fetch_shim(raw_html, initial_view=initial_view)
         except Exception as exc:
             logger.debug("Initial HTML fetch attempt %d failed (%s)", attempt + 1, exc)
-        time.sleep(0.15)
+        time.sleep(0.2)
 
     from .web_ui import WEB_CONFIG_HTML
 
@@ -209,6 +209,42 @@ def _run_macos_native_panel(url: str, title: str, *, _start_loop: bool = True) -
     WKWebViewConfiguration = objc.lookUpClass("WKWebViewConfiguration")
     WKUserContentController = objc.lookUpClass("WKUserContentController")
     WKUIDelegate = objc.protocolNamed("WKUIDelegate")
+
+    # Register block signatures for WKUIDelegate completion handlers because
+    # dynamically loaded WebKit without pyobjc-framework-WebKit lacks BridgeSupport metadata.
+    for _sel, _block_args in (
+        (
+            b"webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:",
+            {0: {"type": b"^v"}},
+        ),
+        (
+            b"webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:",
+            {0: {"type": b"^v"}, 1: {"type": b"Z"}},
+        ),
+        (
+            b"webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:",
+            {0: {"type": b"^v"}, 1: {"type": b"@"}},
+        ),
+    ):
+        objc.registerMetaDataForSelector(
+            b"NSObject",
+            _sel,
+            {"arguments": {5: {"callable": {"retval": {"type": b"v"}, "arguments": _block_args}}}},
+        )
+    objc.registerMetaDataForSelector(
+        b"NSObject",
+        b"webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:",
+        {
+            "arguments": {
+                6: {
+                    "callable": {
+                        "retval": {"type": b"v"},
+                        "arguments": {0: {"type": b"^v"}, 1: {"type": b"@"}},
+                    }
+                }
+            }
+        },
+    )
 
     origin_scheme, base_url, initial_view = _origin_base_and_view(url)
     initial_html = _load_initial_panel_html(

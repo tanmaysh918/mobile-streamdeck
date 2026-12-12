@@ -50,18 +50,39 @@ function generateDeviceId(): string {
 
 export function parsePairingQr(raw: string): PairingPayload {
   const parsed = JSON.parse(raw) as Partial<PairingPayload>;
-  if (!parsed.host || typeof parsed.host !== 'string') {
+  const rawRelay = typeof parsed.relayUrl === 'string' ? parsed.relayUrl.trim() : '';
+  const relayUrl = rawRelay
+    ? rawRelay.replace(/^https:\/\//i, 'wss://').replace(/^http:\/\//i, 'ws://')
+    : undefined;
+
+  if (relayUrl && !/^wss?:\/\//i.test(relayUrl)) {
+    throw new Error('QR payload has an invalid relayUrl');
+  }
+
+  const host = typeof parsed.host === 'string' ? parsed.host.trim() : '';
+  if (!host && !relayUrl) {
     throw new Error('QR payload is missing host');
   }
-  const port = Number(parsed.port);
-  if (!Number.isInteger(port) || port < 1024 || port > 65535) {
-    throw new Error('QR payload has an invalid port');
+
+  let port = 8475;
+  if (host) {
+    port = Number(parsed.port);
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+      throw new Error('QR payload has an invalid port');
+    }
+  } else if (parsed.port !== undefined) {
+    const maybePort = Number(parsed.port);
+    if (Number.isInteger(maybePort) && maybePort >= 1024 && maybePort <= 65535) {
+      port = maybePort;
+    }
   }
+
   if (!parsed.token || typeof parsed.token !== 'string') {
     throw new Error('QR payload is missing pairing token');
   }
-  return {
-    host: parsed.host.trim(),
+
+  const payload: PairingPayload = {
+    host,
     port,
     token: parsed.token.trim(),
     serverName: typeof parsed.serverName === 'string' ? parsed.serverName : 'Companion',
@@ -69,6 +90,10 @@ export function parsePairingQr(raw: string): PairingPayload {
     certFingerprint:
       typeof parsed.certFingerprint === 'string' ? parsed.certFingerprint : undefined,
   };
+  if (relayUrl) {
+    payload.relayUrl = relayUrl;
+  }
+  return payload;
 }
 
 export function resolveCurrentSurface(
@@ -161,6 +186,7 @@ interface DeckState {
   hydrate: () => Promise<void>;
   pairAndConnect: (payload: PairingPayload) => Promise<void>;
   reconnect: () => void;
+  syncOnForeground: () => void;
   unpair: () => Promise<void>;
   triggerButton: (
     buttonId: string,
@@ -214,10 +240,11 @@ function ensureClient(
       });
     },
     onStateUpdate: (buttonId, state) => {
+      const receivedAt = Date.now();
       set((prev) => {
         const nextStates = {
           ...prev.buttonStates,
-          [buttonId]: { ...prev.buttonStates[buttonId], ...state },
+          [buttonId]: { ...prev.buttonStates[buttonId], ...state, _receivedAt: receivedAt },
         };
         if (typeof state.running !== 'boolean' || !prev.config) {
           return { buttonStates: nextStates };
@@ -364,6 +391,13 @@ export const useDeckStore = create<DeckState>((set, get) => ({
     if (!pairing || !deviceId) return;
     const client = ensureClient(set, get);
     client.connect(pairing, deviceId, `Mobile (${Platform.OS})`);
+  },
+
+  syncOnForeground: () => {
+    const { pairing, deviceId } = get();
+    if (!pairing || !deviceId) return;
+    const client = ensureClient(set, get);
+    client.syncOnForeground();
   },
 
   unpair: async () => {

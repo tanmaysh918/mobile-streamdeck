@@ -8,15 +8,35 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.mobiledeck.app",
+      "requireFullScreen": true,
       "infoPlist": {
+        "UIStatusBarHidden": true,
+        "UIViewControllerBasedStatusBarAppearance": false,
         "NSCameraUsageDescription": "Camera access is used to scan your desktop companion's pairing QR code.",
         "NSLocalNetworkUsageDescription": "Local network access is required to connect to your desktop companion over Wi-Fi.",
-        "NSBonjourServices": ["_mobiledeck._tcp"]
+        "NSBonjourServices": [
+          "_mobiledeck._tcp"
+        ]
       }
+    },
+    "androidStatusBar": {
+      "hidden": true,
+      "translucent": true,
+      "barStyle": "light-content"
+    },
+    "androidNavigationBar": {
+      "visible": "immersive",
+      "barStyle": "light-content",
+      "backgroundColor": "#06070B"
     },
     "android": {
       "package": "com.mobiledeck.app",
-      "permissions": ["CAMERA"]
+      "versionCode": 2,
+      "permissions": [
+        "CAMERA",
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
+      ]
     },
     "plugins": [
       [
@@ -25,7 +45,13 @@
           "cameraPermission": "Allow Mobile Stream Deck to scan the desktop pairing QR code."
         }
       ],
-      "expo-secure-store"
-    ]
+      "expo-secure-store",
+      "./plugins/withCleartextTraffic"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "cfe0ebd3-005c-446d-9189-1b51a44bfb20"
+      }
+    }
   }
 }

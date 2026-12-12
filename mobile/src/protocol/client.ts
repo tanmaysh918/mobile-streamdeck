@@ -36,9 +36,10 @@ export interface DeckSocketCallbacks {
   onServerError: (message: string) => void;
 }
 
-const HEARTBEAT_INTERVAL_MS = 15_000;
-const ACTION_TIMEOUT_MS = 8_000;
+const HEARTBEAT_INTERVAL_MS = 10_000;
+const ACTION_TIMEOUT_MS = 15_000;
 const MAX_BACKOFF_MS = 30_000;
+const LAN_FAILOVER_TIMEOUT_MS = 3_000;
 
 export class DeckSocketClient {
   private ws: WebSocket | null = null;
@@ -48,8 +49,11 @@ export class DeckSocketClient {
   private callbacks: DeckSocketCallbacks;
   private intentionalClose = false;
   private reconnectAttempt = 0;
+  private endpointIndex = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private connectTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private lastServerActivityAt = 0;
   private pendingActions = new Map<string, PendingAction>();
   private pendingApps = new Map<
     string,
@@ -70,6 +74,7 @@ export class DeckSocketClient {
     }
     this.intentionalClose = false;
     this.reconnectAttempt = 0;
+    this.endpointIndex = 0;
     this.openSocket();
   }
 
@@ -88,6 +93,21 @@ export class DeckSocketClient {
     if (intentional) {
       this.callbacks.onStatusChange('disconnected');
     }
+  }
+
+  syncOnForeground(): void {
+    if (this.intentionalClose || !this.pairing) return;
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.send({ type: 'ping', id: this.nextId('fg'), clientTime: Date.now() });
+        this.requestConfig();
+        return;
+      } catch {
+        // Fall through to reconnect
+      }
+    }
+    this.clearTimers();
+    this.openSocket();
   }
 
   requestConfig(): void {
@@ -129,9 +149,18 @@ export class DeckSocketClient {
     }
 
     const id = this.nextId('act');
+    const sentAt = Date.now();
     return new Promise<ActionResultMessage>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pendingActions.delete(id);
+        // If no server traffic arrived at all while this action waited, the socket is likely half-open.
+        if (this.ws && this.lastServerActivityAt < sentAt) {
+          try {
+            this.ws.close(4000, 'Action timeout on silent socket');
+          } catch {
+            // Ignore close errors
+          }
+        }
         reject(new Error('Action timed out waiting for companion'));
       }, ACTION_TIMEOUT_MS);
 
@@ -146,21 +175,52 @@ export class DeckSocketClient {
     });
   }
 
-  private openSocket(): void {
-    if (!this.pairing) return;
+  private resolveUrls(): string[] {
+    if (!this.pairing) return [];
+    const urls: string[] = [];
+    if (this.pairing.host) {
+      const scheme = this.pairing.tls ? 'wss' : 'ws';
+      urls.push(`${scheme}://${this.pairing.host}:${this.pairing.port}/ws`);
+    }
+    if (this.pairing.relayUrl) {
+      urls.push(this.pairing.relayUrl);
+    }
+    return urls;
+  }
 
-    const scheme = this.pairing.tls ? 'wss' : 'ws';
-    const url = `${scheme}://${this.pairing.host}:${this.pairing.port}/ws`;
+  private openSocket(): void {
+    const urls = this.resolveUrls();
+    if (urls.length === 0) return;
+
+    const currentIdx = this.endpointIndex % urls.length;
+    const url = urls[currentIdx];
+    const isLanWithRelayFallback = urls.length > 1 && currentIdx === 0;
     this.callbacks.onStatusChange('connecting', url);
 
     const ws = new WebSocket(url);
     this.ws = ws;
 
+    this.clearConnectTimeout();
+    if (isLanWithRelayFallback) {
+      this.connectTimeoutTimer = setTimeout(() => {
+        if (this.ws === ws && ws.readyState === WebSocket.CONNECTING) {
+          try {
+            ws.close(1000, 'LAN timeout, trying relay');
+          } catch {
+            // Ignore
+          }
+        }
+      }, LAN_FAILOVER_TIMEOUT_MS);
+    }
+
     ws.onopen = () => {
+      this.clearConnectTimeout();
+      this.lastServerActivityAt = Date.now();
       this.callbacks.onStatusChange('authenticating');
     };
 
     ws.onmessage = (event) => {
+      this.lastServerActivityAt = Date.now();
       this.handleRawMessage(String(event.data));
     };
 
@@ -169,6 +229,7 @@ export class DeckSocketClient {
     };
 
     ws.onclose = (event) => {
+      this.clearConnectTimeout();
       this.clearHeartbeat();
       this.ws = null;
       this.rejectAllPending('Disconnected from companion');
@@ -183,6 +244,21 @@ export class DeckSocketClient {
           this.callbacks.onStatusChange('disconnected');
         }
         return;
+      }
+
+      if (urls.length > 1) {
+        const prevIdx = this.endpointIndex % urls.length;
+        this.endpointIndex += 1;
+        // Immediate failover from unreachable LAN to Cloudflare Relay on first miss
+        if (prevIdx === 0) {
+          this.reconnectTimer = setTimeout(() => {
+            this.reconnectTimer = null;
+            if (!this.intentionalClose) {
+              this.openSocket();
+            }
+          }, 150);
+          return;
+        }
       }
 
       this.scheduleReconnect();
@@ -284,9 +360,21 @@ export class DeckSocketClient {
 
   private startHeartbeat(): void {
     this.clearHeartbeat();
+    this.lastServerActivityAt = Date.now();
     this.heartbeatTimer = setInterval(() => {
-      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+      if (Date.now() - this.lastServerActivityAt > HEARTBEAT_INTERVAL_MS * 2 + 5_000) {
+        try {
+          this.ws.close(4000, 'Heartbeat timeout');
+        } catch {
+          // Ignore close errors on stale socket
+        }
+        return;
+      }
+      try {
         this.send({ type: 'ping', id: this.nextId('hb'), clientTime: Date.now() });
+      } catch {
+        // Socket state transition handled by onclose
       }
     }, HEARTBEAT_INTERVAL_MS);
   }
@@ -298,7 +386,15 @@ export class DeckSocketClient {
     }
   }
 
+  private clearConnectTimeout(): void {
+    if (this.connectTimeoutTimer) {
+      clearTimeout(this.connectTimeoutTimer);
+      this.connectTimeoutTimer = null;
+    }
+  }
+
   private clearTimers(): void {
+    this.clearConnectTimeout();
     this.clearHeartbeat();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);

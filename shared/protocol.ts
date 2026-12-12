@@ -90,6 +90,9 @@ export interface ServerSettings {
   serverName: string;
   autostart: boolean;
   tlsEnabled: boolean;
+  relayEnabled?: boolean;
+  relayUrl?: string;
+  relayRoomId?: string;
 }
 
 export interface DeckConfig {
@@ -107,6 +110,7 @@ export interface PairingPayload {
   serverName?: string;
   tls?: boolean;
   certFingerprint?: string;
+  relayUrl?: string;
 }
 
 // --- WebSocket Messages ---

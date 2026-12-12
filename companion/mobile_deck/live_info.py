@@ -443,6 +443,7 @@ def _pomodoro_state_snapshot(button_id: str, params: Optional[dict[str, Any]] = 
         "value": _format_duration_clock(rem),
         "label": status_label,
         "remainingSeconds": rem,
+        "exactSeconds": round(float(st["remainingSeconds"]), 2),
         "totalSeconds": tot,
         "progressPct": pct,
         "running": running,
@@ -472,6 +473,7 @@ def _stopwatch_state_snapshot(button_id: str) -> dict[str, Any]:
         "value": _format_duration_clock(elapsed),
         "label": status_label,
         "elapsedSeconds": elapsed,
+        "exactSeconds": round(float(st["elapsedSeconds"]), 2),
         "running": running,
     }
 

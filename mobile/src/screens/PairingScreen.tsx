@@ -24,6 +24,7 @@ export function PairingScreen() {
 
   const [host, setHost] = useState('');
   const [port, setPort] = useState('8475');
+  const [relayUrl, setRelayUrl] = useState('');
   const [token, setToken] = useState('');
   const [jsonInput, setJsonInput] = useState('');
 
@@ -48,7 +49,8 @@ export function PairingScreen() {
         : parsePairingQr(
             JSON.stringify({
               host: host.trim(),
-              port: Number(port.trim()),
+              port: host.trim() ? Number(port.trim()) : undefined,
+              relayUrl: relayUrl.trim() || undefined,
               token: token.trim(),
             })
           );
@@ -149,6 +151,17 @@ export function PairingScreen() {
                 autoCorrect={false}
                 value={host}
                 onChangeText={setHost}
+              />
+
+              <Text style={styles.label}>Cloudflare Relay WebSocket URL (Optional)</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="wss://mobile-deck-relay.you.workers.dev/ws?room=...&role=mobile"
+                placeholderTextColor={theme.colors.muted}
+                autoCapitalize="none"
+                autoCorrect={false}
+                value={relayUrl}
+                onChangeText={setRelayUrl}
               />
 
               <View style={styles.row}>

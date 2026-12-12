@@ -1,15 +1,194 @@
-"""Windows 11 platform adapter."""
+"""Windows 11 / 10 platform adapter."""
 
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import subprocess
+import time
 from pathlib import Path
 from typing import Optional
 
 from ._pynput_keys import press_media_key_via_pynput, send_hotkey_via_pynput, type_text_via_pynput
 from .base import PlatformAdapter, PlatformError, PlatformName
+
+CREATE_NO_WINDOW = 0x08000000
+_INSTALLED_APPS_CACHE: dict[str, object] = {"ts": 0.0, "items": []}
+
+
+def _clean_windows_path(raw: str) -> str:
+    txt = (raw or "").strip().strip('"').strip("'")
+    if "," in txt and not Path(txt).exists():
+        # Strip icon index suffix like C:\foo\bar.exe,0
+        txt = txt.split(",", 1)[0].strip().strip('"')
+    return os.path.expandvars(txt)
+
+
+def _skip_shortcut_name(stem: str) -> bool:
+    low = stem.lower()
+    return any(
+        bad in low
+        for bad in (
+            "uninstall",
+            "uninst",
+            "remove ",
+            "readme",
+            "release notes",
+            "documentation",
+            "manual",
+            "help",
+            "repair",
+            "updater",
+            "diagnose",
+        )
+    )
+
+
+def resolve_windows_shortcut(lnk_path: Path) -> tuple[Optional[str], Optional[str]]:
+    """Resolve a .lnk file to (target_path, icon_location) using WScript.Shell."""
+    try:
+        import pythoncom  # type: ignore[import-not-found]
+        import win32com.client  # type: ignore[import-not-found]
+
+        pythoncom.CoInitialize()
+        try:
+            shell = win32com.client.Dispatch("WScript.Shell")
+            sc = shell.CreateShortcut(str(lnk_path))
+            target = _clean_windows_path(str(sc.TargetPath or ""))
+            icon_loc = _clean_windows_path(str(sc.IconLocation or ""))
+            return (target or None, icon_loc or None)
+        finally:
+            pythoncom.CoUninitialize()
+    except Exception:
+        return (None, None)
+
+
+def _scan_installed_windows_apps() -> list[dict[str, str]]:
+    """Collect installed Windows desktop & Store apps from Start Menu, Registry, and StartApps."""
+    now = time.monotonic()
+    cached = _INSTALLED_APPS_CACHE.get("items")
+    if isinstance(cached, list) and cached and (now - float(_INSTALLED_APPS_CACHE.get("ts", 0.0))) < 45.0:
+        return list(cached)
+
+    found: dict[str, dict[str, str]] = {}
+    seen_names: set[str] = set()
+
+    # 1. Start Menu .lnk shortcuts (User + System)
+    start_dirs = [
+        Path(os.environ.get("ProgramData", r"C:\ProgramData"))
+        / "Microsoft"
+        / "Windows"
+        / "Start Menu"
+        / "Programs",
+        Path(os.environ.get("APPDATA", ""))
+        / "Microsoft"
+        / "Windows"
+        / "Start Menu"
+        / "Programs",
+    ]
+    for root in start_dirs:
+        if not root.exists():
+            continue
+        try:
+            for lnk in root.rglob("*.lnk"):
+                stem = lnk.stem.strip()
+                if not stem or _skip_shortcut_name(stem):
+                    continue
+                target, icon_loc = resolve_windows_shortcut(lnk)
+                if target and Path(target).exists() and target.lower().endswith(".exe"):
+                    if _skip_shortcut_name(Path(target).stem):
+                        continue
+                    key = target.lower()
+                    if key not in found:
+                        found[key] = {
+                            "appId": target,
+                            "name": stem,
+                            "iconPath": icon_loc or target,
+                        }
+                        seen_names.add(stem.lower())
+                else:
+                    key = str(lnk).lower()
+                    if key not in found and stem.lower() not in seen_names:
+                        found[key] = {
+                            "appId": str(lnk),
+                            "name": stem,
+                            "iconPath": icon_loc or str(lnk),
+                        }
+                        seen_names.add(stem.lower())
+        except OSError:
+            continue
+
+    # 2. Windows Registry App Paths
+    try:
+        import winreg  # type: ignore[import-not-found]
+
+        sub = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths"
+        for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+            try:
+                with winreg.OpenKey(hive, sub) as root_key:
+                    count = winreg.QueryInfoKey(root_key)[0]
+                    for idx in range(count):
+                        try:
+                            key_name = winreg.EnumKey(root_key, idx)
+                            with winreg.OpenKey(root_key, key_name) as app_key:
+                                raw_val, _ = winreg.QueryValueEx(app_key, "")
+                            exe = _clean_windows_path(str(raw_val))
+                            if exe and exe.lower().endswith(".exe") and Path(exe).exists():
+                                norm = exe.lower()
+                                disp = Path(exe).stem
+                                if norm not in found and not _skip_shortcut_name(disp):
+                                    found[norm] = {
+                                        "appId": exe,
+                                        "name": disp,
+                                        "iconPath": exe,
+                                    }
+                                    seen_names.add(disp.lower())
+                        except Exception:
+                            continue
+            except Exception:
+                continue
+    except Exception:
+        pass
+
+    # 3. Microsoft Store / UWP & Start Menu Apps (Calculator, Terminal, Settings, etc.)
+    try:
+        proc = subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Get-StartApps | Select-Object Name,AppID | ConvertTo-Json -Compress",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=4,
+            creationflags=CREATE_NO_WINDOW,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            raw = json.loads(proc.stdout.strip())
+            rows = raw if isinstance(raw, list) else [raw]
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                name = str(row.get("Name") or "").strip()
+                app_id = str(row.get("AppID") or "").strip()
+                if not name or not app_id or _skip_shortcut_name(name):
+                    continue
+                if name.lower() in seen_names:
+                    continue
+                norm = app_id.lower()
+                if norm not in found:
+                    found[norm] = {"appId": app_id, "name": name, "iconPath": app_id}
+                    seen_names.add(name.lower())
+    except Exception:
+        pass
+
+    items = list(found.values())
+    _INSTALLED_APPS_CACHE["ts"] = now
+    _INSTALLED_APPS_CACHE["items"] = items
+    return items
 
 
 class WindowsAdapter(PlatformAdapter):
@@ -20,8 +199,8 @@ class WindowsAdapter(PlatformAdapter):
     def send_hotkey(self, keys: list[str]) -> None:
         send_hotkey_via_pynput(keys)
 
-    def list_apps(self) -> list[dict[str, object]]:
-        apps: dict[str, dict[str, object]] = {}
+    def _running_gui_windows(self) -> dict[str, dict[str, object]]:
+        running: dict[str, dict[str, object]] = {}
         try:
             import win32gui
             import win32process
@@ -40,12 +219,55 @@ class WindowsAdapter(PlatformAdapter):
                 except Exception:
                     exe = title
                     name = title
-                apps[exe.lower()] = {"appId": exe, "name": name, "running": True}
+                running[exe.lower()] = {"appId": exe, "name": name, "running": True}
 
             win32gui.EnumWindows(_enum_cb, None)
         except Exception:
             pass
-        return sorted(apps.values(), key=lambda x: str(x["name"]).lower())
+        return running
+
+    def get_running_app_ids(self) -> Optional[set[str]]:
+        running = self._running_gui_windows()
+        if not running:
+            return set()
+        ids: set[str] = set()
+        for key, item in running.items():
+            ids.add(key)
+            name = str(item.get("name") or "").strip().lower()
+            if name:
+                ids.add(name)
+            try:
+                ids.add(Path(str(item.get("appId") or "")).stem.lower())
+            except Exception:
+                pass
+        return ids
+
+    def list_apps(self) -> list[dict[str, object]]:
+        running = self._running_gui_windows()
+        running_stems = {
+            Path(str(item["appId"])).stem.lower() for item in running.values() if item.get("appId")
+        }
+        apps_by_id: dict[str, dict[str, object]] = dict(running)
+
+        for entry in _scan_installed_windows_apps():
+            app_id = entry["appId"]
+            name = entry["name"]
+            norm = app_id.lower()
+            stem = Path(app_id).stem.lower() if app_id.lower().endswith(".exe") else name.lower()
+            is_open = norm in running or stem in running_stems or name.lower() in running_stems
+            if norm not in apps_by_id:
+                apps_by_id[norm] = {
+                    "appId": app_id,
+                    "name": name,
+                    "running": is_open,
+                }
+            else:
+                apps_by_id[norm]["running"] = bool(apps_by_id[norm]["running"] or is_open)
+
+        return sorted(
+            apps_by_id.values(),
+            key=lambda x: (not bool(x["running"]), str(x["name"]).lower()),
+        )
 
     def switch_or_launch_app(self, app_id: str, name: Optional[str] = None) -> None:
         try:
@@ -55,6 +277,11 @@ class WindowsAdapter(PlatformAdapter):
             import psutil  # type: ignore[import-not-found]
 
             target_hwnd: Optional[int] = None
+            want_stem = (
+                Path(app_id).stem.lower()
+                if app_id.lower().endswith(".exe")
+                else (name or app_id).lower()
+            )
 
             def _find_cb(hwnd: int, _extra: object) -> None:
                 nonlocal target_hwnd
@@ -63,7 +290,11 @@ class WindowsAdapter(PlatformAdapter):
                 _, pid = win32process.GetWindowThreadProcessId(hwnd)
                 try:
                     exe = psutil.Process(pid).exe()
-                    if exe.lower() == app_id.lower() or Path(exe).stem.lower() == (name or app_id).lower():
+                    if (
+                        exe.lower() == app_id.lower()
+                        or Path(exe).stem.lower() == want_stem
+                        or (name and Path(exe).stem.lower() == name.lower())
+                    ):
                         target_hwnd = hwnd
                 except Exception:
                     pass
@@ -78,8 +309,20 @@ class WindowsAdapter(PlatformAdapter):
             pass
 
         try:
+            if "!" in app_id and not Path(app_id).exists():
+                subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{app_id}"], shell=False)
+                return
+            if app_id.lower().endswith(".lnk") and Path(app_id).exists():
+                os.startfile(app_id)  # type: ignore[attr-defined]
+                return
             subprocess.Popen([app_id], shell=False)
         except Exception as exc:
+            if name:
+                try:
+                    os.startfile(name)  # type: ignore[attr-defined]
+                    return
+                except Exception:
+                    pass
             raise PlatformError(f"Failed to switch or launch {app_id!r}: {exc}") from exc
 
     def media_control(
@@ -186,22 +429,6 @@ class WindowsAdapter(PlatformAdapter):
             except Exception:
                 return False
 
-    def get_foreground_app(self) -> Optional[dict[str, str]]:
-        try:
-            import win32gui
-            import win32process
-            import psutil  # type: ignore[import-not-found]
-
-            hwnd = win32gui.GetForegroundWindow()
-            if not hwnd:
-                return None
-            title = win32gui.GetWindowText(hwnd) or ""
-            _, pid = win32process.GetWindowThreadProcessId(hwnd)
-            exe = psutil.Process(pid).name()
-            return {"appId": exe, "title": title or exe}
-        except Exception:
-            return None
-
         if source == "dark_mode":
             try:
                 import winreg  # type: ignore[import-not-found]
@@ -218,22 +445,6 @@ class WindowsAdapter(PlatformAdapter):
                 return True
             except Exception:
                 return False
-
-    def get_foreground_app(self) -> Optional[dict[str, str]]:
-        try:
-            import win32gui
-            import win32process
-            import psutil  # type: ignore[import-not-found]
-
-            hwnd = win32gui.GetForegroundWindow()
-            if not hwnd:
-                return None
-            title = win32gui.GetWindowText(hwnd) or ""
-            _, pid = win32process.GetWindowThreadProcessId(hwnd)
-            exe = psutil.Process(pid).name()
-            return {"appId": exe, "title": title or exe}
-        except Exception:
-            return None
 
         return False
 
