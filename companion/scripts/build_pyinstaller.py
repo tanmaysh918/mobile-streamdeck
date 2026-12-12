@@ -197,6 +197,11 @@ def main() -> None:
     for pkg in ("mobile_deck", "pynput", "pystray"):
         cmd.extend(["--collect-submodules", pkg])
 
+    assets_dir = companion_root / "assets"
+    if assets_dir.exists():
+        sep = ";" if sys.platform == "win32" else ":"
+        cmd.extend(["--add-data", f"{assets_dir}{sep}assets"])
+
     for mod in hidden:
         cmd.extend(["--hidden-import", mod])
 

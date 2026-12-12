@@ -6,6 +6,7 @@ WEB_CONFIG_HTML = r"""<!DOCTYPE html>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>TapDeck Companion</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024'%3E%3Crect x='12' y='12' width='1000' height='1000' rx='230' fill='%23070B22'/%3E%3Crect x='404' y='408' width='216' height='216' rx='52' fill='%233B6BFF'/%3E%3C/svg%3E" />
   <style>
     :root {
       --ink: #0a0b0e;
@@ -284,12 +285,24 @@ WEB_CONFIG_HTML = r"""<!DOCTYPE html>
 <body>
 <header>
   <div class="brand">
-    <span class="logo-cap">
-      <span class="logo-grid">
-        <span class="logo-dot"></span><span class="logo-dot"></span><span class="logo-dot"></span>
-        <span class="logo-dot"></span><span class="logo-dot center"></span><span class="logo-dot"></span>
-        <span class="logo-dot"></span><span class="logo-dot"></span><span class="logo-dot"></span>
-      </span>
+    <span class="logo-cap" style="padding:0; background:transparent; border:0; box-shadow:none;">
+      <svg viewBox="0 0 1024 1024" width="36" height="36" style="display:block; border-radius:9px;">
+        <defs>
+          <linearGradient id="tdBg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#070B22"/><stop offset="1" stop-color="#040716"/></linearGradient>
+          <linearGradient id="tdKey" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2E2C5E"/><stop offset="1" stop-color="#14203A"/></linearGradient>
+          <linearGradient id="tdRim" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8B5CF6"/><stop offset="1" stop-color="#22D3EE"/></linearGradient>
+          <linearGradient id="tdAct" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8B2CF5"/><stop offset="0.5" stop-color="#3B6BFF"/><stop offset="1" stop-color="#06D6F5"/></linearGradient>
+          <g id="tdIdle"><rect width="216" height="216" rx="52" fill="url(#tdKey)"/><rect x="3" y="3" width="210" height="210" rx="49" fill="none" stroke="url(#tdRim)" stroke-width="6"/></g>
+        </defs>
+        <rect x="12" y="12" width="1000" height="1000" rx="230" fill="url(#tdBg)"/>
+        <use href="#tdIdle" x="159" y="163"/><use href="#tdIdle" x="404" y="163"/><use href="#tdIdle" x="649" y="163"/>
+        <use href="#tdIdle" x="159" y="408"/><use href="#tdIdle" x="649" y="408"/>
+        <use href="#tdIdle" x="159" y="653"/><use href="#tdIdle" x="404" y="653"/><use href="#tdIdle" x="649" y="653"/>
+        <rect x="404" y="408" width="216" height="216" rx="52" fill="url(#tdAct)"/>
+        <g stroke="#FFFFFF" stroke-width="18" stroke-linecap="round"><line x1="589" y1="336" x2="577" y2="376"/><line x1="645" y1="372" x2="613" y2="399"/><line x1="670" y1="425" x2="634" y2="437"/></g>
+        <line x1="520" y1="530" x2="598" y2="708" stroke="#FFFFFF" stroke-width="58" stroke-linecap="round"/>
+        <line x1="606" y1="612" x2="650" y2="712" stroke="#E4E6F5" stroke-width="60" stroke-linecap="round"/>
+      </svg>
     </span>
     <div>
       <h1>TapDeck Companion</h1>

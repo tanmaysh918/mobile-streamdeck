@@ -83,15 +83,74 @@ def render_app_icon(size: int = 1024) -> Image.Image:
     return img
 
 
+def _render_svg_with_appkit(svg_path: Path, size: int = 1024) -> Optional[Image.Image]:
+    """Rasterize an SVG file cleanly on macOS via AppKit/CoreSVG."""
+    if sys.platform != "darwin" or not svg_path.exists():
+        return None
+    try:
+        import io
+        import AppKit  # type: ignore[import-not-found]
+        import Foundation  # type: ignore[import-not-found]
+
+        ns_img = AppKit.NSImage.alloc().initWithContentsOfFile_(str(svg_path))
+        if ns_img is None:
+            return None
+        rep = AppKit.NSBitmapImageRep.alloc().initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel_(
+            None,
+            size,
+            size,
+            8,
+            4,
+            True,
+            False,
+            AppKit.NSCalibratedRGBColorSpace,
+            0,
+            0,
+        )
+        rep.setSize_(Foundation.NSMakeSize(size, size))
+        AppKit.NSGraphicsContext.saveGraphicsState()
+        AppKit.NSGraphicsContext.setCurrentContext_(
+            AppKit.NSGraphicsContext.graphicsContextWithBitmapImageRep_(rep)
+        )
+        ns_img.drawInRect_fromRect_operation_fraction_(
+            Foundation.NSMakeRect(0, 0, size, size),
+            Foundation.NSZeroRect,
+            AppKit.NSCompositingOperationSourceOver,
+            1.0,
+        )
+        AppKit.NSGraphicsContext.restoreGraphicsState()
+        data = rep.representationUsingType_properties_(AppKit.NSBitmapImageFileTypePNG, {})
+        return Image.open(io.BytesIO(bytes(data))).convert("RGBA")
+    except Exception:
+        return None
+
+
 def build_all_icons(assets_dir: Optional[Path] = None) -> dict[str, Path]:
     """Generate app_icon.png, app_icon.ico, and (on macOS) app_icon.icns."""
     companion_root = Path(__file__).resolve().parents[1]
     out_dir = assets_dir or (companion_root / "assets")
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    master = render_app_icon(1024)
     png_path = out_dir / "app_icon.png"
-    master.save(png_path, format="PNG")
+    svg_path = out_dir / "tapdeck-logo.svg"
+    master: Optional[Image.Image] = _render_svg_with_appkit(svg_path, 1024)
+
+    # On Windows/Linux builds, reuse committed high-res app_icon.png if present.
+    if master is None and png_path.exists():
+        try:
+            with Image.open(png_path) as existing:
+                if min(existing.size) >= 512:
+                    master = existing.convert("RGBA")
+        except Exception:
+            master = None
+
+    if master is None:
+        master = render_app_icon(1024)
+        master.save(png_path, format="PNG")
+    elif not png_path.exists():
+        master.save(png_path, format="PNG")
+    else:
+        master.save(png_path, format="PNG")
 
     ico_path = out_dir / "app_icon.ico"
     master.save(

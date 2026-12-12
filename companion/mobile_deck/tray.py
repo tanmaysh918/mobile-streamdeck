@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import logging
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
+from pathlib import Path
 from typing import Callable, Optional
 
 from .autostart import is_autostart_enabled, set_autostart
@@ -17,8 +19,22 @@ logger = logging.getLogger("mobile_deck.tray")
 
 
 def create_tray_image():
-    """Draw a crisp 64x64 Stream Deck 3x2 grid icon using Pillow."""
+    """Load the TapDeck app icon (or fall back to drawing a crisp 64x64 grid icon)."""
     from PIL import Image, ImageDraw
+
+    candidates: list[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "assets" / "app_icon.png")
+    candidates.append(Path(__file__).resolve().parents[1] / "assets" / "app_icon.png")
+    for candidate in candidates:
+        if candidate.exists():
+            try:
+                with Image.open(candidate) as im:
+                    resampling = getattr(Image, "Resampling", Image).LANCZOS
+                    return im.convert("RGBA").resize((64, 64), resampling)
+            except Exception:
+                pass
 
     size = 64
     img = Image.new("RGBA", (size, size), (15, 23, 42, 255))

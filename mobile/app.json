@@ -5,6 +5,12 @@
     "version": "0.1.0",
     "orientation": "landscape",
     "userInterfaceStyle": "dark",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#040716"
+    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.mobiledeck.app",
@@ -32,6 +38,10 @@
     "android": {
       "package": "com.mobiledeck.app",
       "versionCode": 2,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#040716"
+      },
       "permissions": [
         "CAMERA",
         "android.permission.CAMERA",
