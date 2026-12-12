@@ -1,0 +1,31 @@
+{
+  "expo": {
+    "name": "Mobile Stream Deck",
+    "slug": "mobile-stream-deck",
+    "version": "0.1.0",
+    "orientation": "landscape",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.mobiledeck.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Camera access is used to scan your desktop companion's pairing QR code.",
+        "NSLocalNetworkUsageDescription": "Local network access is required to connect to your desktop companion over Wi-Fi.",
+        "NSBonjourServices": ["_mobiledeck._tcp"]
+      }
+    },
+    "android": {
+      "package": "com.mobiledeck.app",
+      "permissions": ["CAMERA"]
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Mobile Stream Deck to scan the desktop pairing QR code."
+        }
+      ],
+      "expo-secure-store"
+    ]
+  }
+}

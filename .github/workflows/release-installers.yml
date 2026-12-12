@@ -1,0 +1,55 @@
+name: Build Desktop Installers (macOS DMG & Windows EXE)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build-macos-dmg:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install companion + build dependencies
+        working-directory: companion
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[build,metrics]"
+      - name: Build macOS .app and .dmg
+        working-directory: companion
+        run: python scripts/build_pyinstaller.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mobile-Stream-Deck-macOS-dmg
+          path: companion/dist/Mobile-Stream-Deck-macOS.dmg
+
+  build-windows-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install companion + Windows dependencies + Inno Setup
+        working-directory: companion
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[build,metrics]" pywin32 pycaw
+          choco install innosetup -y
+      - name: Build Windows EXE + Setup Installer
+        working-directory: companion
+        shell: pwsh
+        run: |
+          python scripts/build_pyinstaller.py
+          python scripts/build_pyinstaller.py --onefile --skip-installer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mobile-Stream-Deck-Windows-exe
+          path: |
+            companion/dist/Mobile-Stream-Deck-Setup.exe
+            companion/dist/MobileStreamDeck.exe

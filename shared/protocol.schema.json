@@ -1,0 +1,184 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mobiledeck.local/protocol.schema.json",
+  "title": "MobileDeckProtocol",
+  "description": "Shared WebSocket message schema for Mobile Stream Deck companion and mobile client.",
+  "type": "object",
+  "oneOf": [
+    { "$ref": "#/$defs/HelloMessage" },
+    { "$ref": "#/$defs/AuthMessage" },
+    { "$ref": "#/$defs/AuthOkMessage" },
+    { "$ref": "#/$defs/AuthFailMessage" },
+    { "$ref": "#/$defs/PingMessage" },
+    { "$ref": "#/$defs/PongMessage" },
+    { "$ref": "#/$defs/GetConfigMessage" },
+    { "$ref": "#/$defs/ConfigMessage" },
+    { "$ref": "#/$defs/UpdateConfigMessage" },
+    { "$ref": "#/$defs/RunActionMessage" },
+    { "$ref": "#/$defs/ActionResultMessage" },
+    { "$ref": "#/$defs/StateUpdateMessage" },
+    { "$ref": "#/$defs/ForegroundAppMessage" },
+    { "$ref": "#/$defs/ListAppsMessage" },
+    { "$ref": "#/$defs/AppsMessage" },
+    { "$ref": "#/$defs/ErrorMessage" }
+  ],
+  "$defs": {
+    "HelloMessage": {
+      "type": "object",
+      "required": ["type", "protocolVersion", "serverName", "platform", "requiresAuth"],
+      "properties": {
+        "type": { "const": "hello" },
+        "id": { "type": ["string", "null"] },
+        "protocolVersion": { "type": "string" },
+        "serverName": { "type": "string" },
+        "platform": { "enum": ["macos", "windows", "linux"] },
+        "requiresAuth": { "type": "boolean" }
+      }
+    },
+    "AuthMessage": {
+      "type": "object",
+      "required": ["type", "token", "deviceId"],
+      "properties": {
+        "type": { "const": "auth" },
+        "id": { "type": ["string", "null"] },
+        "token": { "type": "string", "minLength": 1 },
+        "deviceId": { "type": "string", "minLength": 1 },
+        "deviceName": { "type": ["string", "null"] }
+      }
+    },
+    "AuthOkMessage": {
+      "type": "object",
+      "required": ["type", "deviceId", "serverVersion"],
+      "properties": {
+        "type": { "const": "auth_ok" },
+        "id": { "type": ["string", "null"] },
+        "deviceId": { "type": "string" },
+        "serverVersion": { "type": "string" }
+      }
+    },
+    "AuthFailMessage": {
+      "type": "object",
+      "required": ["type", "reason"],
+      "properties": {
+        "type": { "const": "auth_fail" },
+        "id": { "type": ["string", "null"] },
+        "reason": { "type": "string" }
+      }
+    },
+    "PingMessage": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "ping" },
+        "id": { "type": ["string", "null"] },
+        "clientTime": { "type": ["integer", "null"] }
+      }
+    },
+    "PongMessage": {
+      "type": "object",
+      "required": ["type", "serverTime"],
+      "properties": {
+        "type": { "const": "pong" },
+        "id": { "type": ["string", "null"] },
+        "clientTime": { "type": ["integer", "null"] },
+        "serverTime": { "type": "integer" }
+      }
+    },
+    "GetConfigMessage": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "get_config" },
+        "id": { "type": ["string", "null"] }
+      }
+    },
+    "ConfigMessage": {
+      "type": "object",
+      "required": ["type", "config"],
+      "properties": {
+        "type": { "const": "config" },
+        "id": { "type": ["string", "null"] },
+        "config": { "type": "object" },
+        "appIcons": { "type": "object" }
+      }
+    },
+    "UpdateConfigMessage": {
+      "type": "object",
+      "required": ["type", "config"],
+      "properties": {
+        "type": { "const": "update_config" },
+        "id": { "type": ["string", "null"] },
+        "config": { "type": "object" }
+      }
+    },
+    "RunActionMessage": {
+      "type": "object",
+      "required": ["type", "buttonId"],
+      "properties": {
+        "type": { "const": "run_action" },
+        "id": { "type": ["string", "null"] },
+        "buttonId": { "type": "string", "minLength": 1 },
+        "trigger": { "enum": ["tap", "long_press"], "default": "tap" },
+        "paramsOverride": { "type": ["object", "null"] }
+      }
+    },
+    "ActionResultMessage": {
+      "type": "object",
+      "required": ["type", "buttonId", "ok"],
+      "properties": {
+        "type": { "const": "action_result" },
+        "id": { "type": ["string", "null"] },
+        "buttonId": { "type": "string" },
+        "ok": { "type": "boolean" },
+        "error": { "type": ["string", "null"] }
+      }
+    },
+    "StateUpdateMessage": {
+      "type": "object",
+      "required": ["type", "buttonId", "state"],
+      "properties": {
+        "type": { "const": "state_update" },
+        "id": { "type": ["string", "null"] },
+        "buttonId": { "type": "string" },
+        "state": { "type": "object" }
+      }
+    },
+    "ForegroundAppMessage": {
+      "type": "object",
+      "required": ["type", "appId", "title"],
+      "properties": {
+        "type": { "const": "foreground_app" },
+        "id": { "type": ["string", "null"] },
+        "appId": { "type": "string" },
+        "title": { "type": "string" }
+      }
+    },
+    "ListAppsMessage": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "list_apps" },
+        "id": { "type": ["string", "null"] }
+      }
+    },
+    "AppsMessage": {
+      "type": "object",
+      "required": ["type", "apps"],
+      "properties": {
+        "type": { "const": "apps" },
+        "id": { "type": ["string", "null"] },
+        "apps": { "type": "array", "items": { "type": "object" } }
+      }
+    },
+    "ErrorMessage": {
+      "type": "object",
+      "required": ["type", "code", "message"],
+      "properties": {
+        "type": { "const": "error" },
+        "id": { "type": ["string", "null"] },
+        "code": { "type": "string" },
+        "message": { "type": "string" }
+      }
+    }
+  }
+}

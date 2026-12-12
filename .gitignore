@@ -1,0 +1,20 @@
+# macOS
+.DS_Store
+
+# Python / Companion
+companion/.venv/
+companion/build/
+companion/dist/
+companion/*.egg-info/
+**/__pycache__/
+*.pyc
+.pytest_cache/
+
+# Mobile / Node
+mobile/node_modules/
+mobile/.expo/
+mobile/dist/
+mobile/ios/
+mobile/android/
+npm-debug.log*
+yarn-error.log*

@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mobile-deck-companion"
+version = "0.1.0"
+description = "Desktop companion server for Mobile Stream Deck"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic>=2.9.0",
+    "websockets>=13.0",
+    "pynput>=1.7.7",
+    "qrcode>=7.4.2",
+    "zeroconf>=0.132.0",
+    "pystray>=0.19.5",
+    "pillow>=10.4.0",
+    "pywebview>=5.3; sys_platform == 'win32'",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "httpx>=0.27.0",
+]
+build = [
+    "pyinstaller>=6.10.0",
+]
+metrics = [
+    "psutil>=6.0.0",
+]
+
+[project.scripts]
+mobile-deck = "mobile_deck.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["mobile_deck*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
