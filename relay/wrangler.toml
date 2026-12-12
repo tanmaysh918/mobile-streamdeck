@@ -1,4 +1,4 @@
-name = "mobile-deck-relay"
+name = "tapdeck"
 main = "src/index.ts"
 compatibility_date = "2025-01-01"
 

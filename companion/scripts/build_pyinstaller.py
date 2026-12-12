@@ -35,16 +35,16 @@ def patch_macos_info_plist(app_path: Path) -> None:
     with plist_path.open("rb") as fh:
         info = plistlib.load(fh)
 
-    info["CFBundleDisplayName"] = "Mobile Stream Deck"
-    info["CFBundleName"] = "Mobile Stream Deck"
+    info["CFBundleDisplayName"] = "TapDeck"
+    info["CFBundleName"] = "TapDeck"
     info["CFBundleIdentifier"] = "com.mobiledeck.companion"
     info["NSHighResolutionCapable"] = True
     info["LSUIElement"] = True
     info["NSAppleEventsUsageDescription"] = (
-        "Mobile Stream Deck uses Apple Events to restore minimized apps, control media, and manage browser tabs."
+        "TapDeck uses Apple Events to restore minimized apps, control media, and manage browser tabs."
     )
     info["NSLocalNetworkUsageDescription"] = (
-        "Mobile Stream Deck advertises over your local Wi-Fi network so your phone can connect."
+        "TapDeck advertises over your local Wi-Fi network so your phone can connect."
     )
     info["NSAppTransportSecurity"] = {
         "NSAllowsLocalNetworking": True,
@@ -56,7 +56,7 @@ def patch_macos_info_plist(app_path: Path) -> None:
 
 
 def build_macos_dmg(app_path: Path, dmg_path: Path) -> Path:
-    """Package `Mobile Stream Deck.app` into a drag-and-drop macOS `.dmg` installer."""
+    """Package `TapDeck.app` into a drag-and-drop macOS `.dmg` installer."""
     if not app_path.exists():
         raise FileNotFoundError(f"Expected macOS app bundle at {app_path}")
     hdiutil = shutil.which("hdiutil")
@@ -77,7 +77,7 @@ def build_macos_dmg(app_path: Path, dmg_path: Path) -> Path:
                 hdiutil,
                 "create",
                 "-volname",
-                "Mobile Stream Deck",
+                "TapDeck",
                 "-srcfolder",
                 str(staging),
                 "-ov",
@@ -107,7 +107,7 @@ def find_inno_compiler() -> str | None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Build Mobile Stream Deck DMG / EXE installers")
+    parser = argparse.ArgumentParser(description="Build TapDeck DMG / EXE installers")
     parser.add_argument(
         "--onefile",
         action="store_true",
@@ -126,7 +126,7 @@ def main() -> None:
     dist_dir = companion_root / "dist"
     icons = build_all_icons(companion_root / "assets")
 
-    app_name = "Mobile Stream Deck" if sys.platform == "darwin" else "MobileStreamDeck"
+    app_name = "TapDeck"
 
     cmd = [
         sys.executable,
@@ -205,25 +205,25 @@ def main() -> None:
     subprocess.run(cmd, cwd=str(companion_root), check=True)
 
     if sys.platform == "darwin":
-        app_bundle = dist_dir / "Mobile Stream Deck.app"
+        app_bundle = dist_dir / "TapDeck.app"
         patch_macos_info_plist(app_bundle)
         codesign = shutil.which("codesign")
         if codesign:
             subprocess.run([codesign, "--force", "--deep", "--sign", "-", str(app_bundle)], check=False)
         print(f"Built macOS App Bundle: {app_bundle}")
         if not args.skip_installer:
-            dmg = build_macos_dmg(app_bundle, dist_dir / "Mobile-Stream-Deck-macOS.dmg")
+            dmg = build_macos_dmg(app_bundle, dist_dir / "TapDeck-macOS.dmg")
             print(f"Built macOS DMG Installer: {dmg}")
     elif sys.platform == "win32" and not args.skip_installer and not args.onefile:
         iscc = find_inno_compiler()
         iss = companion_root / "scripts" / "windows_installer.iss"
         if iscc and iss.exists():
             subprocess.run([iscc, str(iss)], cwd=str(companion_root), check=True)
-            print(f"Built Windows Setup Installer: {dist_dir / 'Mobile-Stream-Deck-Setup.exe'}")
+            print(f"Built Windows Setup Installer: {dist_dir / 'TapDeck-Setup.exe'}")
         else:
             print(
-                f"Built portable Windows app in {dist_dir / 'MobileStreamDeck'}. "
-                "Install Inno Setup 6 to also compile Mobile-Stream-Deck-Setup.exe."
+                f"Built portable Windows app in {dist_dir / 'TapDeck'}. "
+                "Install Inno Setup 6 to also compile TapDeck-Setup.exe."
             )
     else:
         print(f"Build complete! Output in: {dist_dir}")

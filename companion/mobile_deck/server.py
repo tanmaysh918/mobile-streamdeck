@@ -423,7 +423,7 @@ def create_app(
             if advertiser is not None:
                 advertiser.stop()
 
-    app = FastAPI(title="Mobile Stream Deck Companion", version=__version__, lifespan=lifespan)
+    app = FastAPI(title="TapDeck Companion", version=__version__, lifespan=lifespan)
     app.state.runtime = rt
 
     @app.get("/health")
@@ -668,7 +668,7 @@ def create_app(
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Mobile Stream Deck — Pair Device</title>
+  <title>TapDeck — Pair Device</title>
   <style>
     :root {{ --ink:#08090b; --panel:#111317; --raised:#171a1f; --line:#23262d; --fg:#eceef2; --muted:#8f95a1; --dim:#5c626d; --live:#34d27b; }}
     * {{ box-sizing: border-box; }}
@@ -698,7 +698,7 @@ def create_app(
 <body>
   <a class="back" href="/config">← Config</a>
   <div class="card">
-    <h2>Scan this QR code in the Mobile Stream Deck app on your phone</h2>
+    <h2>Scan this QR code in the TapDeck app on your phone</h2>
     <p class="sub">Pair → Scan QR Code. Your phone must be on the same Wi-Fi.</p>
     <div class="qr">{svg}</div>
     <dl>

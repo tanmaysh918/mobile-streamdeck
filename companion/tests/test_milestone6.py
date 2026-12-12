@@ -76,7 +76,7 @@ def test_web_config_ui_and_live_sync_to_phone(tmp_path: Path) -> None:
 
     html_resp = client.get("/config")
     assert html_resp.status_code == 200
-    assert "Stream Deck Companion" in html_resp.text
+    assert "TapDeck Companion" in html_resp.text
 
     tpl_resp = client.get("/api/templates")
     assert tpl_resp.status_code == 200
@@ -237,7 +237,7 @@ def test_installer_packaging_helpers_and_icons(tmp_path: Path) -> None:
     assert out["ico"].exists() and out["ico"].stat().st_size > 1000
     assert out["icns"].exists() and out["icns"].stat().st_size > 1000
 
-    fake_app = tmp_path / "Mobile Stream Deck.app"
+    fake_app = tmp_path / "TapDeck.app"
     plist_file = fake_app / "Contents" / "Info.plist"
     plist_file.parent.mkdir(parents=True)
     with plist_file.open("wb") as fh:
@@ -247,12 +247,12 @@ def test_installer_packaging_helpers_and_icons(tmp_path: Path) -> None:
     with plist_file.open("rb") as fh:
         patched = plistlib.load(fh)
     assert patched["CFBundleIdentifier"] == "com.mobiledeck.companion"
-    assert patched["CFBundleDisplayName"] == "Mobile Stream Deck"
+    assert patched["CFBundleDisplayName"] == "TapDeck"
     assert patched["NSAppTransportSecurity"]["NSAllowsLocalNetworking"] is True
 
     iss_text = (scripts_dir / "windows_installer.iss").read_text(encoding="utf-8")
-    assert "MobileStreamDeck.exe" in iss_text
-    assert "Mobile-Stream-Deck-Setup" in iss_text
+    assert "TapDeck.exe" in iss_text
+    assert "TapDeck-Setup" in iss_text
 
     # Frozen ActionRegistry discovery fallback must register all built-in action handlers
     import pkgutil

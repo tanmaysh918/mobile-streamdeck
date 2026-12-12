@@ -139,7 +139,7 @@ class ServerSettings(BaseModel):
 
     host: str = "0.0.0.0"
     port: int = Field(default=8475, ge=1024, le=65535)
-    serverName: str = "MobileDeck Companion"
+    serverName: str = "TapDeck Companion"
     autostart: bool = False
     tlsEnabled: bool = False
     relayEnabled: bool = False

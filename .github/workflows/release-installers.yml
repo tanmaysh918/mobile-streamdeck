@@ -24,8 +24,8 @@ jobs:
         run: python scripts/build_pyinstaller.py
       - uses: actions/upload-artifact@v4
         with:
-          name: Mobile-Stream-Deck-macOS-dmg
-          path: companion/dist/Mobile-Stream-Deck-macOS.dmg
+          name: TapDeck-macOS-dmg
+          path: companion/dist/TapDeck-macOS.dmg
 
   build-windows-exe:
     runs-on: windows-latest
@@ -49,7 +49,7 @@ jobs:
           python scripts/build_pyinstaller.py --onefile --skip-installer
       - uses: actions/upload-artifact@v4
         with:
-          name: Mobile-Stream-Deck-Windows-exe
+          name: TapDeck-Windows-exe
           path: |
-            companion/dist/Mobile-Stream-Deck-Setup.exe
-            companion/dist/MobileStreamDeck.exe
+            companion/dist/TapDeck-Setup.exe
+            companion/dist/TapDeck.exe

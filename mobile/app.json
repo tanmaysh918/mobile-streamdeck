@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Mobile Stream Deck",
+    "name": "TapDeck",
     "slug": "mobile-stream-deck",
     "version": "0.1.0",
     "orientation": "landscape",
@@ -42,7 +42,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow Mobile Stream Deck to scan the desktop pairing QR code."
+          "cameraPermission": "Allow TapDeck to scan the desktop pairing QR code."
         }
       ],
       "expo-secure-store",

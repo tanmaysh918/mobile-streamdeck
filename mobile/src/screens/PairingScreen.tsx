@@ -68,9 +68,9 @@ export function PairingScreen() {
       >
         <ScrollView contentContainerStyle={styles.container}>
           <View style={styles.badge}>
-            <Text style={styles.badgeText}>WI-FI DECK</Text>
+            <Text style={styles.badgeText}>TAPDECK</Text>
           </View>
-          <Text style={styles.heading}>Pair Mobile Stream Deck</Text>
+          <Text style={styles.heading}>Pair TapDeck</Text>
           <Text style={styles.subheading}>
             Start the desktop companion and scan the QR code in your terminal or at
             http://127.0.0.1:8475/qr.
@@ -156,7 +156,7 @@ export function PairingScreen() {
               <Text style={styles.label}>Cloudflare Relay WebSocket URL (Optional)</Text>
               <TextInput
                 style={styles.input}
-                placeholder="wss://mobile-deck-relay.you.workers.dev/ws?room=...&role=mobile"
+                placeholder="wss://tapdeck.dpdns.org/ws?room=...&role=mobile"
                 placeholderTextColor={theme.colors.muted}
                 autoCapitalize="none"
                 autoCorrect={false}

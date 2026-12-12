@@ -5,7 +5,7 @@ WEB_CONFIG_HTML = r"""<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Stream Deck Companion</title>
+  <title>TapDeck Companion</title>
   <style>
     :root {
       --ink: #0a0b0e;
@@ -292,7 +292,7 @@ WEB_CONFIG_HTML = r"""<!DOCTYPE html>
       </span>
     </span>
     <div>
-      <h1>Stream Deck Companion</h1>
+      <h1>TapDeck Companion</h1>
       <span id="connLine" class="conn-pill"><span class="dot" style="background:var(--dim)"></span> Connecting…</span>
     </div>
   </div>
@@ -523,7 +523,7 @@ WEB_CONFIG_HTML = r"""<!DOCTYPE html>
       <span class="sec-title">Cloudflare Workers Relay (Remote Access)</span>
       <p style="margin:0 0 8px; font-size:12px; color:var(--muted);">Deploy <span class="mono">/relay</span> to Cloudflare Workers so your phone can connect from anywhere over 5G or another Wi-Fi.</p>
       <div style="display:flex; gap:8px; align-items:center; margin-bottom:8px;">
-        <input id="relayUrlInput" class="clean-input mono" style="flex:1;" placeholder="https://mobile-deck-relay.your-name.workers.dev" />
+        <input id="relayUrlInput" class="clean-input mono" style="flex:1;" placeholder="https://tapdeck.dpdns.org" />
         <button id="relayToggleBtn" onclick="saveRelaySettings(true)">Enable & Connect</button>
       </div>
       <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
@@ -549,7 +549,7 @@ WEB_CONFIG_HTML = r"""<!DOCTYPE html>
       <h2 style="margin:0; font-size:17px;">Pair Your Phone</h2>
       <button onclick="closeModal('qrBackdrop')">Close</button>
     </div>
-    <p style="margin:0; font-size:12px; color:var(--muted);">Open Mobile Stream Deck on your phone (same Wi-Fi) and scan this QR code.</p>
+    <p style="margin:0; font-size:12px; color:var(--muted);">Open TapDeck on your phone and scan this QR code.</p>
     <div id="qrSvgWrap" style="width:240px;height:240px;background:#fff;border-radius:16px;padding:14px;display:flex;align-items:center;justify-content:center;margin:4px 0;"></div>
     <div style="width:100%; background:var(--raised); border:1px solid var(--line); border-radius:12px; padding:10px 12px; text-align:left; font-size:12px;">
       <div style="color:var(--dim); font-size:10px; font-weight:700; text-transform:uppercase; margin-bottom:2px;">WebSocket Address</div>

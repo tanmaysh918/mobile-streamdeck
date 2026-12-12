@@ -1,8 +1,8 @@
 {
-  "name": "mobile-deck-relay",
+  "name": "tapdeck-relay",
   "version": "0.1.0",
   "private": true,
-  "description": "Cloudflare Workers Durable Object WebSocket relay for Mobile Stream Deck",
+  "description": "Cloudflare Workers Durable Object WebSocket relay for TapDeck",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",

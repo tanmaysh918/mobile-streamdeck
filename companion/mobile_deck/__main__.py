@@ -51,7 +51,7 @@ def _print_ascii_qr(payload_json: str) -> None:
 def main() -> None:
     multiprocessing.freeze_support()
     _ensure_frozen_stdio()
-    parser = argparse.ArgumentParser(description="Mobile Stream Deck Companion Server")
+    parser = argparse.ArgumentParser(description="TapDeck Companion Server")
     parser.add_argument("--host", default=None, help="Bind host (defaults to config server.host)")
     parser.add_argument("--port", type=int, default=None, help="Bind port (defaults to config server.port)")
     parser.add_argument(
@@ -76,7 +76,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--panel-title",
-        default="Mobile Stream Deck Studio",
+        default="TapDeck Studio",
         help="Window title when running --native-panel",
     )
     parser.add_argument(
@@ -115,7 +115,7 @@ def main() -> None:
     http_scheme = "https" if store.config.server.tlsEnabled else "http"
 
     print("=" * 60)
-    print("Mobile Stream Deck Companion")
+    print("TapDeck Companion")
     print(f"Config file  : {store.path}")
     print(f"LAN WebSocket: {scheme}://{lan_ip}:{port}/ws")
     print(f"QR Pair Page : {http_scheme}://127.0.0.1:{port}/qr")

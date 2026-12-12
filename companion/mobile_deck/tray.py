@@ -75,7 +75,7 @@ def run_tray_app(
         url = f"{scheme}://127.0.0.1:{port}{path}"
         panel_proc = spawn_native_panel(
             url,
-            title="Mobile Stream Deck Studio",
+            title="TapDeck Studio",
             existing_proc=panel_proc,
         )
 
@@ -127,9 +127,9 @@ def run_tray_app(
         threading.Thread(target=_auto_open, daemon=True).start()
 
     icon = pystray.Icon(
-        name="MobileDeck",
+        name="TapDeck",
         icon=create_tray_image(),
-        title="Mobile Stream Deck Companion",
+        title="TapDeck Companion",
         menu=menu,
     )
     icon.run()

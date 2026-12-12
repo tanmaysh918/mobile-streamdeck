@@ -22,7 +22,7 @@ import webbrowser
 logger = logging.getLogger("mobile_deck.native_panel")
 
 
-def build_panel_launch_command(url: str, *, title: str = "Mobile Stream Deck Studio") -> list[str]:
+def build_panel_launch_command(url: str, *, title: str = "TapDeck Studio") -> list[str]:
     """Return the argv list to launch the native panel in an isolated GUI process."""
     if getattr(sys, "frozen", False):
         return [sys.executable, "--native-panel", url, "--panel-title", title]
@@ -32,7 +32,7 @@ def build_panel_launch_command(url: str, *, title: str = "Mobile Stream Deck Stu
 def spawn_native_panel(
     url: str,
     *,
-    title: str = "Mobile Stream Deck Studio",
+    title: str = "TapDeck Studio",
     existing_proc: Optional[subprocess.Popen[bytes]] = None,
 ) -> Optional[subprocess.Popen[bytes]]:
     """Launch or focus the native desktop panel process."""
@@ -68,7 +68,7 @@ def spawn_native_panel(
 def focus_or_spawn_panel_app(
     url: str,
     *,
-    title: str = "Mobile Stream Deck Studio",
+    title: str = "TapDeck Studio",
     existing_proc: Optional[subprocess.Popen[bytes]] = None,
 ) -> Optional[subprocess.Popen[bytes]]:
     """Convenience wrapper used by tray menu and CLI."""
@@ -607,7 +607,7 @@ def _run_linux_native_panel(url: str, title: str) -> None:
     webbrowser.open(url)
 
 
-def run_native_panel(url: str, *, title: str = "Mobile Stream Deck Studio") -> None:
+def run_native_panel(url: str, *, title: str = "TapDeck Studio") -> None:
     """Blocking entry point for running the native OS desktop panel window."""
     if sys.platform == "darwin":
         _run_macos_native_panel(url, title)
@@ -618,9 +618,9 @@ def run_native_panel(url: str, *, title: str = "Mobile Stream Deck Studio") -> N
 
 
 def main(argv: Optional[list[str]] = None) -> None:
-    parser = argparse.ArgumentParser(description="Mobile Stream Deck Native Panel")
+    parser = argparse.ArgumentParser(description="TapDeck Native Panel")
     parser.add_argument("--url", required=True, help="Local companion URL to display")
-    parser.add_argument("--title", default="Mobile Stream Deck Studio", help="Window title")
+    parser.add_argument("--title", default="TapDeck Studio", help="Window title")
     args = parser.parse_args(argv)
     run_native_panel(args.url, title=args.title)
 

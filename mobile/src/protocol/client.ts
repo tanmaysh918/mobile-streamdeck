@@ -45,7 +45,7 @@ export class DeckSocketClient {
   private ws: WebSocket | null = null;
   private pairing: PairingPayload | null = null;
   private deviceId = '';
-  private deviceName = 'Mobile Stream Deck';
+  private deviceName = 'TapDeck';
   private callbacks: DeckSocketCallbacks;
   private intentionalClose = false;
   private reconnectAttempt = 0;

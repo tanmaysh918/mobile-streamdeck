@@ -234,7 +234,7 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === "/health") {
-      return Response.json({ ok: true, service: "mobile-deck-relay" });
+      return Response.json({ ok: true, service: "tapdeck-relay" });
     }
 
     if (url.pathname === "/ws") {
@@ -247,7 +247,7 @@ export default {
       return stub.fetch(request);
     }
 
-    return new Response("Mobile Stream Deck Cloudflare Relay. Connect via /ws.", {
+    return new Response("TapDeck Cloudflare Relay. Connect via /ws.", {
       status: 200,
       headers: { "content-type": "text/plain; charset=utf-8" },
     });
